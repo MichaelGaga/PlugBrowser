@@ -28,4 +28,5 @@ export function start(data, { port = 9333, args = [], env = {} } = {}) {
   p.stop = () => { try { real ? execFileSync('taskkill', ['/pid', p.pid, '/T', '/F'], { stdio: 'ignore' }) : process.kill(-p.pid, 'SIGKILL'); } catch {} }; return p;
 }
 export const own = p => process.env.RUN ? 'Z:' + p.replaceAll('/', '\\') : path.resolve(p);   // a path as the program sees it
-let good = 0, bad = 0; export const ok = (name, v, more = '') => { if (v) { good++; console.log('  ok  ' + name); } else { bad++; console.log('  BAD ' + name + ' ' + String(more).slice(0, 600)); } }; export const sum = () => { console.log(`${good} good, ${bad} bad`); return bad; };
+let good = 0, bad = 0; const said = []; if (process.env.GITHUB_ACTIONS) { const log = console.log; console.log = (...a) => { said.push(a.join(' ')); log(...a); }; process.on('exit', () => log(`::notice title=${path.basename(process.argv[1])}::` + said.join('\n').slice(0, 30000).replace(/%/g, '%25').replace(/\r/g, '').replace(/\n/g, '%0A'))); }   // so a run's results can be read on its own page
+export const ok = (name, v, more = '') => { if (v) { good++; console.log('  ok  ' + name); } else { bad++; console.log('  BAD ' + name + ' ' + String(more).slice(0, 600)); } }; export const sum = () => { console.log(`${good} good, ${bad} bad`); return bad; };

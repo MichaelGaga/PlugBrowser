@@ -9,6 +9,7 @@ permissions:
 
 concurrency:
   group: ${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -128,6 +129,22 @@ jobs:
             gh release edit latest --title "$title" --notes-file release-notes.md
           fi
           echo "released=yes" >> "$GITHUB_OUTPUT"
+
+  # Only when it is run by hand: puts the pictures of the screens on a branch, to look at them without signing in.
+  pictures:
+    needs: [windows, whole]
+    if: always() && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: "*pictures*", path: shots }
+      - run: |
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q --orphan test-pictures; git rm -rqf --cached .; git add -f shots; git commit -qm "Pictures from run $GITHUB_RUN_ID"; git push -qf origin test-pictures
 
   # An old copy, on a real Windows PC, updates itself from the release that was just made.
   live-update:
