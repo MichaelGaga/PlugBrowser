@@ -1,0 +1,153 @@
+name: Build, test and release
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - name: Get the installer maker, the icon tool and a screen to test on
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq nsis xvfb openbox xdotool imagemagick
+          go install github.com/tc-hib/go-winres@v0.3.3
+          npm ci --no-audit --no-fund
+      - name: Get Electron for Linux
+        run: |
+          e="$(node -p 'require("./package.json").engine')"; at="https://github.com/electron/electron/releases/download/v$e"; f="electron-v$e-linux-x64.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$f" "$at/$f"; curl -fsSL --retry 3 "$at/SHASUMS256.txt" | grep "\*$f\$" > "$RUNNER_TEMP/sum"
+          (cd "$RUNNER_TEMP" && sha256sum -c sum && unzip -q "$f" -d electron); echo "ELECTRON=$RUNNER_TEMP/electron/electron" >> "$GITHUB_ENV"
+      - name: Test on Linux
+        run: |
+          node build.mjs dev; (cd bridge && go vet ./... && go test ./...); mkdir -p pictures; export DISPLAY=:9 PICS="$PWD/pictures"
+          Xvfb :9 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 2; DISPLAY=:9 openbox >/dev/null 2>&1 &
+          for t in names engine update ai memory hidden me; do echo "== $t"; node "tests/$t.mjs" || bad="$bad $t"; done; [ -z "$bad" ] || { echo "failed:$bad"; exit 1; }
+      - name: Make the installer, and an old one to update from
+        run: |
+          export GOWINRES="$(go env GOPATH)/bin/go-winres"
+          installer/make.sh 0.0.1 build/hand/old/Plug-Browser-Setup.exe
+          installer/make.sh "" build/hand/Plug-Browser-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: setup, path: build/hand }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: linux-pictures, path: pictures, if-no-files-found: ignore }
+
+  # Installs it on a real Windows PC the way a person does, uses it, lets it update itself, and takes it off again.
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: setup }
+      - name: Install, open, use, update and uninstall
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pictures -Force | Out-Null; $env:PICS = "$PWD\pictures"; try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
+          node tests/installed.mjs "--old=$PWD\setup\old\Plug-Browser-Setup.exe" "--new=$PWD\setup\Plug-Browser-Setup.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-pictures, path: pictures, if-no-files-found: ignore }
+
+  # Every button a person presses and every tool an AI has, on the installed program on a real Windows PC.
+  whole:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { part: [ai, me, "memory hidden"] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: setup }
+      - name: Test the installed program
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pictures, "$((Get-Location).Drive.Root)tmp" -Force | Out-Null; $env:PICS = "$PWD\pictures"; try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
+          $p = Start-Process "$PWD\setup\Plug-Browser-Setup.exe" -ArgumentList "/S" -PassThru -Wait; if ($p.ExitCode) { throw "setup said $($p.ExitCode)" }
+          $r = "$env:LOCALAPPDATA\Programs\Plug Browser\engine"; $env:APP = "$r\$((Get-Content "$r\current" -Raw).Trim())\Plug Browser.exe"; $bad = @()
+          foreach ($t in "${{ matrix.part }}".Split(" ")) { "== $t"; node "tests/$t.mjs"; if ($LASTEXITCODE) { $bad += $t } }
+          if ($bad) { throw "failed: $bad" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "whole-pictures-${{ strategy.job-index }}", path: pictures, if-no-files-found: ignore }
+
+  release:
+    needs: [windows, whole]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      released: ${{ steps.publish.outputs.released }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: setup }
+      - name: Put a new version on Latest
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ver="$(node -p 'require("./package.json").version')"; title="Plug Browser $ver - built $(TZ=Australia/Brisbane date +%-d-%b-%Y)"
+          now="$(gh release view latest --json name --jq .name 2>/dev/null || true)"
+          case "$now" in "Plug Browser $ver "*) echo "Plug Browser $ver is already out. Change the version in package.json to release."; exit 0;; esac
+          if [ -z "$now" ]; then
+            gh release create latest setup/Plug-Browser-Setup.exe --target "$GITHUB_SHA" --title "$title" --notes-file release-notes.md
+          else # the file first and the title last, so no copy is ever offered a version that is not there yet
+            gh release upload latest setup/Plug-Browser-Setup.exe --clobber
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit latest --title "$title" --notes-file release-notes.md
+          fi
+          echo "released=yes" >> "$GITHUB_OUTPUT"
+
+  # An old copy, on a real Windows PC, updates itself from the release that was just made.
+  live-update:
+    needs: release
+    if: needs.release.outputs.released == 'yes'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: setup }
+      - name: Update an old copy from GitHub
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pictures -Force | Out-Null; $env:PICS = "$PWD\pictures"
+          node tests/installed.mjs "--old=$PWD\setup\old\Plug-Browser-Setup.exe" --live
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: live-pictures, path: pictures, if-no-files-found: ignore }

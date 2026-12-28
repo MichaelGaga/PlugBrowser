@@ -1,0 +1,206 @@
+import { app, ipcMain, net, session, shell, Menu, dialog, clipboard, nativeTheme } from 'electron';
+import path from 'node:path';
+import nfs from 'node:fs';
+import { setDir, load, save, flush, Log, writeWhole, inDir } from './store.js';
+import { Guard } from './guard.js';
+import { Browser, INNER, SIZE, ENGINES } from './browser.js';
+import { tools as makeTools } from './tools.js';
+import { startMcp, HOW } from './mcp.js';
+import { Memory } from './memory.js';
+import { Connect, APPS } from './connect.js';
+import { Engine, useFs, dress } from './engine.js';
+import { Update } from './update.js';
+import { runTrial } from './trial.js';
+
+const ofs = require('original-fs'); useFs(ofs);
+const VERSION = app.getVersion(), UI = path.join(__dirname, 'ui'), packed = app.isPackaged, win32 = process.platform === 'win32';
+const flag = n => { const a = process.argv.find(x => x.startsWith(`--${n}=`)); return a ? a.slice(n.length + 3) : null; };
+const trial = flag('trial');
+app.setName('Plug Browser'); if (win32) app.setAppUserModelId('MikesModdingWorkshop.PlugBrowser');
+const data = trial ? path.join(path.dirname(trial), 'trial-data') : process.env.PLUG_DATA || path.join(app.getPath('appData'), 'Plug Browser');
+app.setPath('userData', data); setDir(data);
+app.userAgentFallback = app.userAgentFallback.replace(/ Electron\/\S+/, '').replace(/(\(KHTML, like Gecko\)) .*?(Chrome\/\d+)[\d.]*/, '$1 $2.0.0.0');
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');   // a covered window keeps drawing, so an AI can work while the person does something else
+nativeTheme.themeSource = 'light'; Menu.setApplicationMenu(null);
+process.on('unhandledRejection', e => note(e)); process.on('uncaughtException', e => note(e));
+function note(e) { try { nfs.appendFileSync(inDir('problems.txt'), new Date().toISOString() + ' ' + (e?.stack || e) + '\n'); } catch {} if (process.env.PLUG_DATA) console.error(e); }
+
+if (process.argv.includes('--dress')) dress(path.dirname(process.execPath), { version: VERSION, icon: path.join(process.resourcesPath, 'plug.ico'), inside: true }).then(() => app.exit(0), e => { note(e); app.exit(3); });   // the installer asks for this once
+else if (trial) app.whenReady().then(() => runTrial(trial));
+else if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) app.quit();   // with --quit the copy that is open closes itself too
+else if (process.argv.includes('--unplug')) app.whenReady().then(async () => {   // the uninstaller asks for this, so no AI app is left pointing at nothing
+  const c = new Connect({ guard: new Guard(() => {}), helper: () => '', changed: () => {} }); for (const a of c.list()) if (a.on) await c.unplug(a.id).catch(() => {}); app.quit();
+});
+else app.whenReady().then(start).catch(note);
+
+function start() {
+  const settings = load('settings.json', { search: 'Google', home: '', show_bookmarks: true, reopen: true, ai_sees: 'own', ask_pay: true, ask_send: true, ask_secret: true, ask_files: true, ai_scripts: false, follow: true, site_memory: true, port: 47870, welcomed: false });
+  const marks = load('bookmarks.json', { list: [] }), history = new Log('history.jsonl'); history.trim();
+  let downloads = load('downloads.json', { list: [] }).list; downloads.forEach(d => { if (d.state === 'going') d.state = 'stopped'; }); const items = new Map();
+  let browser, mcp = { port: 0 }, pops = [], timer = null, quitting = false;
+  const changed = () => { if (!timer) timer = setTimeout(() => { timer = null; push(); }, 40); };
+  const guard = new Guard(changed);
+  const setting = () => settings, keep = () => { save('settings.json', settings); changed(); };
+
+  // ---- pages the person visited (an AI's own tabs are kept out of History)
+  const visit = (t, title) => { if (t.space !== 'me' || !/^https?:/.test(t.url)) return; const l = visit.last; if (title) { if (l?.url === t.url && t.title && l.title !== t.title) { l.title = t.title; clearTimeout(visit.t); visit.t = setTimeout(done, 1500); } return; } done(); visit.last = { at: Date.now(), url: t.url, title: t.title }; visit.t = setTimeout(done, 1500); };
+  const done = () => { clearTimeout(visit.t); if (visit.last && !visit.last.kept) { const { at, url, title } = visit.last; history.add({ at, url, title }); visit.last.kept = true; hist = null; } };
+  let hist = null; const past = () => hist ||= history.all().reverse();
+
+  // ---- the person's own pop-ups: permission, sign-in box, outside programs, the welcome
+  const popup = card => new Promise(r => { pops.push({ ...card, id: Math.random().toString(36).slice(2), r }); nextPop(); });
+  const nextPop = () => { browser.pop = pops.length > 0; browser.layout(); if (pops.length) { const { r, ...c } = pops[0]; browser.over.webContents.send('say', 'card', c); browser.over.webContents.focus(); } };
+  const popDone = (id, answer) => { const i = pops.findIndex(p => p.id === id); if (i < 0) return; const [p] = pops.splice(i, 1); p.r(answer); nextPop(); if (!pops.length) { const t = browser.now(); (t?.wc && !t.error ? t.wc : browser.win.webContents).focus(); } };
+
+  browser = new Browser({ ui: UI, settings: setting, guard, changed, visit, say: (...a) => browser.win.webContents.send('say', ...a) });
+  browser.outside = async (t, url) => { const kind = url.split(':')[0]; if (await popup({ title: 'Open another program?', text: `${browser.siteOf(t.url)} wants to open a program on this PC with a "${kind}" link.`, yes: 'Open it', no: 'Don\'t' })) shell.openExternal(url).catch(() => {}); };
+
+  // ---- each of the two sets of cookies: the person's and the AIs'
+  for (const who of ['me', 'ai']) {
+    const ses = browser.space(who), tabOf = wc => browser.tabs.find(t => t.wc === wc);
+    ses.setUserAgent(app.userAgentFallback);
+    const words = { media: 'use your camera or microphone', geolocation: 'know where you are', notifications: 'show you notifications', midi: 'use your music devices', midiSysex: 'use your music devices', 'clipboard-read': 'read what you copied', 'display-capture': 'record your screen', hid: 'use a device', serial: 'use a device', usb: 'use a device', pointerLock: '', fullscreen: '', 'clipboard-sanitized-write': '', keyboardLock: '' };
+    const allowed = load('permissions.json', {});
+    ses.setPermissionRequestHandler(async (wc, what, ok, d) => {
+      const t = tabOf(wc); if (words[what] === '') return ok(true); if (!words[what] || !t || who === 'ai' || t.shared) return ok(false);
+      const from = browser.siteOf(d.requestingUrl || t.url), k = from + ' ' + what; if (k in allowed) return ok(allowed[k]);
+      const a = await popup({ title: `Let ${from} ${words[what]}?`, text: 'The site asked for this just now. Your answer is remembered for this site.', yes: 'Allow', no: 'Don\'t allow' }); allowed[k] = !!a; save('permissions.json', allowed); ok(!!a);
+    });
+    ses.setPermissionCheckHandler((wc, what, from) => { if (words[what] === '') return true; try { return who === 'me' && allowed[browser.siteOf(from) + ' ' + what] === true; } catch { return false; } });
+    ses.setCertificateVerifyProc((r, ok) => ok(browser.risky.has(who + r.hostname) ? 0 : -3));
+    ses.on('will-download', (_e, item, wc) => {
+      const t = tabOf(wc), folder = settings.downloads || app.getPath('downloads'), clean = (item.getFilename() || 'download').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || 'download', { name, ext } = path.parse(clean);
+      if (t?.ask) { t.ask = false; item.setSaveDialogOptions({ defaultPath: path.join(folder, clean) }); }
+      else { let p = path.join(folder, clean); for (let i = 1; nfs.existsSync(p) || downloads.some(d => d.path === p && d.state === 'going'); i++) p = path.join(folder, `${name} (${i})${ext}`); item.setSavePath(p); }
+      const d = { id: Date.now() + '-' + (++guard.n), at: Date.now(), name: clean, url: item.getURL(), path: item.getSavePath(), got: 0, size: item.getTotalBytes(), state: 'going', ai: who === 'ai' || !!t?.shared };
+      downloads.unshift(d); downloads.length = Math.min(downloads.length, 300); items.set(d.id, item);
+      const upd = () => { d.path = item.getSavePath() || d.path; d.name = path.basename(d.path || clean); d.got = item.getReceivedBytes(); d.size = item.getTotalBytes(); changed(); };
+      item.on('updated', upd); item.on('done', (_x, s) => { upd(); d.state = s === 'completed' ? 'done' : 'stopped'; items.delete(d.id); save('downloads.json', { list: downloads }); changed(); if (d.state === 'done') browser.tell(`${d.name} is downloaded.`, { label: 'Show downloads', inner: 'downloads' }); });
+      if (t && !t.url && t.from) browser.close(t.id);   // a tab that only came to fetch a file
+      changed();
+    });
+  }
+  app.on('login', (e, wc, _d, info, ok) => { const t = browser.tabs.find(x => x.wc === wc); if (!t || t.space === 'ai') return; e.preventDefault(); popup({ title: `${info.host} wants a user name and password`, text: info.realm ? `It says: ${String(info.realm).slice(0, 120)}` : '', fields: [{ id: 'user', label: 'User name' }, { id: 'pass', label: 'Password', secret: true }], yes: 'Sign in', no: 'Cancel' }).then(a => a ? ok(a.user, a.pass) : ok()); });
+
+  // ---- the AI side
+  const memory = new Memory({ base: u => browser.base(u), on: () => settings.site_memory }); memory.tidy();
+  let made = '', list; const tools = () => { const k = [settings.ai_scripts, settings.site_memory].join(); if (made !== k) { made = k; list = makeTools({ browser, guard, settings: setting, downloads: () => downloads, memory }); } return list; };
+  const locks = new Map();
+  const run = async (who, tool, args, signal) => {
+    const live = guard.live.get(who.id) || {}; guard.live.set(who.id, live); const ai = { id: who.id, name: who.name, live };
+    let tab = null, words = '', out;
+    return guard.within(ai, signal, async still => {
+      if (tool.inputSchema.properties.tab || tool.how.opens) {
+        if (args.tab !== undefined) { tab = browser.get(args.tab); if (!tab || !browser.allowed(tab)) throw new Error(`You have no tab ${args.tab}. list_tabs shows the ones you can use.`); }
+        else { tab = browser.get(live.tab); if (tab && !browser.allowed(tab)) tab = null; if (!tab && !tool.how.opens) { const s = browser.tabs.filter(t => browser.allowed(t) && (t.shared || t.owner === ai.id)); tab = s.find(t => t.shared) || s.at(-1); } }
+        if (tool.how.opens && args.tab === undefined && (args.new_tab || !tab || tab.shared && !browser.sameSite(browser.address(args.url), tab.url))) {
+          const now = browser.now(), look = settings.follow && (now?.inner === 'start' || (now && now.space === 'ai')); tab = browser.make({ space: settings.ai_sees === 'all' ? 'me' : 'ai', owner: ai.id, show: look }); if (now?.inner === 'start' && look && browser.tabs.length > 2) { /* the person's empty tab stays */ }
+        }
+        if (!tab) throw new Error('You have no tab open yet. Use open_page first.');
+        live.tab = tab.id;
+      }
+      // one step at a time in each tab
+      const k = tab?.id ?? 'none', before = locks.get(k) || Promise.resolve(); let free; const mine = new Promise(r => { free = r; }); locks.set(k, before.then(() => mine)); 
+      try {
+        await before; still();
+        if (tab) { await tab.page.attach(); tab.busy = Date.now(); browser.layout(); }
+        live.doing = tool.how.says(args, ''); live.where = tab ? browser.siteOf(tab.url) : ''; live.working = true; changed();
+        const beat = setInterval(() => { if (tab) tab.busy = Date.now(); }, 1000);
+        try { out = await tool.work(args, ai, still, tab, w => { words = w; }); } finally { clearInterval(beat); }
+        if (!tool.how.quiet) guard.did(ai, tool.how.says(args, words), tab ? browser.siteOf(tab.url) : '', true, tab?.id);
+        return out;
+      } catch (e) { if (!tool.how.quiet && !/hasn't answered yet/.test(e.message)) guard.did(ai, tool.how.says(args, words) + ' (didn\'t work)', tab ? browser.siteOf(tab.url) : '', false, tab?.id); throw e; }
+      finally { live.working = false; live.at = Date.now(); if (tab && !tab.gone) { tab.busy = Date.now(); setTimeout(changed, 6200); } free(); changed(); }
+    });
+  };
+  guard.onAsk = q => { if (!browser.panel) { browser.panel = true; browser.layout(); } if (!browser.win.isFocused()) browser.win.flashFrame(true); };
+  browser.win.on('focus', () => browser.win.flashFrame(false));
+
+  // where the helper the AI apps start is, and what it needs to find this browser
+  const root = packed ? path.resolve(path.dirname(process.execPath), '..', '..') : null, helper = () => process.env.PLUG_HELPER || path.join(root || path.resolve(__dirname, '..'), win32 ? 'plug-mcp.exe' : 'plug-mcp');
+  const connect = new Connect({ guard, helper, changed });
+  const tellHelper = () => writeWhole(inDir('socket.json'), JSON.stringify({ port: mcp.port, version: VERSION, launcher: root ? path.join(root, win32 ? 'Plug Browser.exe' : 'plug-browser') : '', info: mcp.info, how: HOW, tools: mcp.list(), keys: Object.fromEntries(guard.ais.map(a => [a.id, a.key])) }));
+  const guardKeep = guard.keep.bind(guard); guard.keep = () => { guardKeep(); if (mcp.list) tellHelper(); };
+
+  const get = async url => { const r = await net.fetch(url); return { status: r.status, body: await r.text() }; };
+  const fetchTo = async (url, file, progress) => { const r = await net.fetch(url); if (r.status !== 200) throw new Error('the download didn\'t start'); const size = +r.headers.get('content-length') || 0, f = ofs.createWriteStream(file); let got = 0; for await (const c of r.body) { got += c.length; if (!f.write(c)) await new Promise(y => f.once('drain', y)); if (size) progress(got / size); } await new Promise((y, n) => { f.end(y); f.on('error', n); }); if (size && got < size) throw new Error('the download stopped early'); };
+  const engine = new Engine({ root: root && nfs.existsSync(path.join(root, 'engine')) ? root : null, have: process.versions.electron, version: VERSION, icon: path.join(process.resourcesPath, 'plug.ico'), get, fetchTo, changed, args: process.env.PLUG_ARGS ? process.env.PLUG_ARGS.split(' ') : [] });
+  setTimeout(() => { try { engine.good(); } catch (e) { note(e); } }, 8000); setTimeout(() => engine.check(), 60000); setInterval(() => engine.check(), 6 * 3600000);
+  const update = new Update({ on: packed && win32 && !!engine.root, version: VERSION, get, fetchTo, changed: () => { changed(); const s = update.state; if (s.say === 'ready' && update.told !== s.version) { update.told = s.version; browser.tell(`Plug Browser ${s.version} is out. You have ${VERSION}.`, { label: 'Update now', update: true }, true); } }, from: process.env.PLUG_UPDATE_FROM });
+  if (update.on) { update.tidy(); setTimeout(() => update.check(true), 5000); setInterval(() => update.check(true), 6 * 3600000); }
+  if (settings.updating) { const v = settings.updating; delete settings.updating; save('settings.json', settings); setTimeout(() => browser.tell(v === VERSION ? `Plug Browser is now ${VERSION}.` : `The update to ${v} didn't finish, so you still have ${VERSION}. You can try it again in Settings.`, null, true), 1500); }
+  app.on('quit', () => update.run());
+
+  // ---- what the app's own screens show
+  const push = () => {
+    if (browser.win.isDestroyed()) return; const a = browser.now(), nav = a?.wc?.navigationHistory, now = Date.now();
+    const ais = guard.ais.map(x => { const l = guard.live.get(x.id) || {}; return { id: x.id, name: x.name, used: x.used || 0, doing: l.working ? l.doing : '', where: l.where || '', tab: browser.get(l.tab) ? l.tab : null, on: !!l.at && now - l.at < 10 * 60000, app: APPS.some(p => p.id === x.id) }; });
+    browser.win.webContents.send('say', 'state', {
+      size: SIZE, version: VERSION, chrome: process.versions.chrome, test: /beta|alpha/.test(process.versions.electron) ? process.versions.electron : '', full: browser.full, panel: browser.panel, find: browser.find, note: browser.note, frame: browser.frame(), left: process.platform !== 'win32',
+      tabs: browser.tabs.map(t => ({ id: t.id, title: t.title || (t.url ? browser.siteOf(t.url) : t.inner ? INNER[t.inner] : 'New tab'), icon: t.icon, loading: t.loading, inner: t.inner, ai: t.space === 'ai' || !!t.owner, shared: t.shared, busy: browser.busy(t) })), active: browser.active,
+      now: a && { id: a.id, kind: a.kind, inner: a.inner, url: a.inner || a.url === 'about:blank' ? '' : a.url, title: a.title, error: a.error, loading: a.loading, back: !!nav?.canGoBack(), forward: !!nav?.canGoForward(), zoom: a.wc ? Math.round(a.wc.getZoomFactor() * 100) : 100, ai: a.space === 'ai' || !!a.owner, seen: browser.allowed(a), shared: a.shared, busy: browser.busy(a), marked: marks.list.some(m => m.url === a.url) },
+      marks: marks.list, settings, engines: Object.keys(ENGINES), stopped: guard.stopped, ais, asks: guard.asks.map(({ waits, sign, ...q }) => q), feed: guard.feed, downloads: downloads.slice(0, 200), sites: memory.count(), port: mcp.port, engine: engine.root ? engine.state : { off: true }, update: update.state, folder: settings.downloads || app.getPath('downloads'),
+    });
+  };
+
+  const leave = () => { quitting = true; keepTabs(); memory.flush(); flush(); };
+  const pageOnly = f => (...x) => { const t = browser.now(); if (t?.wc) return f(t, ...x); };
+  const actions = {
+    ready: () => push(),
+    go: text => { const t = browser.now(), url = browser.address(text); if (!url || !t) return; browser.hideDrop(); if (/^(javascript|data):/i.test(url)) return; browser.go(t, url, !/^[a-z-]+:/i.test(text.trim())); t.wc.focus(); },
+    open: (url, show = true) => { browser.make({ url: browser.address(url), show }); }, back: pageOnly(t => t.wc.navigationHistory.goBack()), forward: pageOnly(t => t.wc.navigationHistory.goForward()),
+    reload: pageOnly(t => { if (t.error) { t.error = null; browser.layout(); t.wc.loadURL(t.url).catch(() => {}); } else t.wc.reload(); }), hard: pageOnly(t => t.wc.reloadIgnoringCache()), halt: pageOnly(t => t.wc.stop()),
+    home: () => { const t = browser.now(); if (settings.home) actions.go(settings.home); else browser.make({ inner: 'start' }); void t; },
+    show: id => browser.show(id), close: id => browser.close(id ?? browser.active), tab: () => { browser.make({ inner: 'start' }); browser.win.webContents.focus(); browser.say('address'); }, reopen: () => browser.reopen(), move: (id, to) => browser.move(id, to),
+    inner: name => { if (INNER[name]) browser.inner(name); }, step: n => { const i = browser.tabs.findIndex(t => t.id === browser.active), l = browser.tabs.length; browser.show(browser.tabs[(i + n + l) % l].id); }, nth: n => { const t = n === 9 ? browser.tabs.at(-1) : browser.tabs[n - 1]; if (t) browser.show(t.id); },
+    mark: () => { const t = browser.now(); if (!/^https?:/.test(t?.url || '')) return; const i = marks.list.findIndex(m => m.url === t.url); if (i >= 0) marks.list.splice(i, 1); else marks.list.push({ url: t.url, title: t.title || browser.siteOf(t.url), icon: /^https?:/.test(t.icon) ? t.icon : '' }); save('bookmarks.json', marks); changed(); },
+    unmark: url => { marks.list = marks.list.filter(m => m.url !== url); save('bookmarks.json', marks); changed(); }, rename: (url, title) => { const m = marks.list.find(x => x.url === url); if (m && title.trim()) m.title = title.trim().slice(0, 200); save('bookmarks.json', marks); changed(); },
+    zoom: n => browser.zoom(n), print: pageOnly(t => t.wc.print()), save: pageOnly(t => browser.savePage(t)), tools: pageOnly(t => t.wc.toggleDevTools()), full: () => browser.win.setFullScreen(!browser.win.isFullScreen()),
+    find: () => browser.startFind(), findText: (t, back, again) => browser.doFind(t, back, again), findStop: () => { browser.stopFind(); browser.now()?.wc?.focus(); },
+    panel: () => { browser.panel = !browser.panel; browser.layout(); changed(); }, noteStop: () => browser.hideNote(), noteDo: () => { const b = browser.note?.button; browser.note = null; browser.layout(); changed(); if (b?.url) browser.make({ url: b.url, space: b.space }); if (b?.inner) browser.inner(b.inner); if (b?.restart) actions.restart(); if (b?.update) actions.update(); },
+    share: on => { const t = browser.now(); if (t) browser.share(t, on); }, stop: () => { guard.stop(); }, carryOn: () => guard.go(), answer: (id, ok) => guard.reply(id, ok), watch: id => browser.show(id),
+    set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; settings[k] = v; if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'ai_scripts' || k === 'site_memory') tellHelper(); },
+    folder: async () => { const r = await dialog.showOpenDialog(browser.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.downloads || app.getPath('downloads') }); if (r.filePaths[0]) { settings.downloads = r.filePaths[0]; keep(); } },
+    apps: () => connect.list(), plug: async id => { try { await connect.plug(id); return {}; } catch (e) { return { bad: e.message }; } }, unplug: id => connect.unplug(id),
+    other: name => { name = String(name || '').trim().slice(0, 40) || 'My AI'; const id = 'own-' + Math.random().toString(36).slice(2, 8); guard.plug(id, name); return actions.link(id); },
+    link: id => { const a = guard.ais.find(x => x.id === id); return a && { id, name: a.name, url: `http://127.0.0.1:${mcp.port}/mcp`, key: a.key, whole: `http://127.0.0.1:${mcp.port}/mcp/${a.key}`, json: JSON.stringify({ mcpServers: { 'plug-browser': connect.entry(id) } }, null, 2) }; },
+    forgetSites: async () => { if (await popup({ title: 'Forget every site?', text: 'AIs start from scratch on each site and learn it again as they go. Your bookmarks and history stay.', yes: 'Forget them', no: 'Keep them' })) { memory.forget(); changed(); } },
+    copy: t => clipboard.writeText(String(t)),
+    history: q => { done(); const w = String(q || '').toLowerCase(); return past().filter(h => !w || h.url.toLowerCase().includes(w) || (h.title || '').toLowerCase().includes(w)).slice(0, 400); },
+    forget: at => { done(); visit.last = null; history.replace(at === 'all' ? [] : history.all().filter(h => h.at !== at)); hist = null; }, activity: () => guard.log.all().reverse().slice(0, 1000), forgetActivity: () => { guard.log.replace([]); guard.feed = []; changed(); },
+    clear: async who => { if (!await popup({ title: who === 'ai' ? 'Sign the AI\'s tabs out of everything?' : 'Sign out of every site?', text: who === 'ai' ? 'This clears the cookies and saved data in the AI\'s own tabs. Yours stay.' : 'This clears cookies and saved data in your tabs, so you\'ll need to sign in to sites again. Bookmarks and history stay.', yes: 'Clear it', no: 'Keep it' })) return; const s = browser.space(who); await s.clearStorageData(); await s.clearCache(); browser.tell('Done. Sites start fresh from now on.'); },
+    suggest: (text, x, width) => { const q = String(text || '').trim().toLowerCase(); if (!q) return browser.hideDrop(); const seen = new Set(), got = []; for (const h of [...marks.list.map(m => ({ ...m, star: true })), ...past()]) { if (got.length >= 6) break; const bare = h.url.replace(/^https?:\/\/(www\.)?/, ''); if (seen.has(bare) || !(bare.toLowerCase().includes(q) || (h.title || '').toLowerCase().includes(q))) continue; seen.add(bare); got.push({ url: h.url, title: h.title || bare, sub: bare, star: h.star }); } browser.showDrop([{ search: true, title: text.trim(), sub: /^\S+\.\S+$/.test(q) ? 'Go to this address' : 'Search ' + settings.search, url: text.trim() }, ...got], x, width); return got.length + 1; },
+    dropPick: i => browser.drop.webContents.send('say', 'pick', i), dropGo: url => { browser.hideDrop(); actions.go(url); }, dropText: t => browser.say('typed', t), dropStop: () => browser.hideDrop(),
+    fileOpen: id => { const d = downloads.find(x => x.id === id); if (d?.state === 'done') return shell.openPath(d.path); }, fileShow: id => { const d = downloads.find(x => x.id === id); if (d) shell.showItemInFolder(d.path); }, fileStop: id => items.get(id)?.cancel(), fileForget: id => { items.get(id)?.cancel(); downloads = downloads.filter(x => x.id !== id); save('downloads.json', { list: downloads }); changed(); },
+    risk: () => { const t = browser.now(); if (!t?.error?.cert || t.space === 'ai') return; browser.risky.add(t.space + new URL(t.error.url).hostname); t.error = null; browser.layout(); t.wc.loadURL(t.url).catch(() => {}); },
+    popDone: (id, a) => popDone(id, a), welcomed: () => { settings.welcomed = true; keep(); }, welcome: () => welcome(), look: () => engine.check(), lookUpdate: () => update.check(), update: () => { if (browser.note?.button?.update) browser.hideNote(); update.install(() => { settings.updating = update.found.version; save('settings.json', settings); leave(); app.quit(); }); },
+    restart: () => { leave(); const l = root && path.join(root, win32 ? 'Plug Browser.exe' : 'plug-browser'); if (l && nfs.existsSync(l)) app.relaunch({ execPath: l, args: [] }); else app.relaunch(); app.quit(); },
+  };
+  const ours = new Set([browser.win.webContents, browser.over.webContents, browser.drop.webContents, browser.hand.webContents]);
+  ipcMain.handle('do', (e, what, ...a) => { if (!ours.has(e.sender) || e.senderFrame !== e.sender.mainFrame || !Object.hasOwn(actions, what)) throw new Error('no'); return actions[what](...a); });
+
+  // ---- keys that work anywhere in the window. The page gets every other key.
+  const KEYS = { 'c+t': () => actions.tab(), 'c+w': () => actions.close(), 'c+f4': () => actions.close(), 'c+s+t': () => browser.reopen(), 'c+l': () => { browser.win.webContents.focus(); browser.say('address'); }, 'a+d': () => { browser.win.webContents.focus(); browser.say('address'); }, 'c+r': () => actions.reload(), f5: () => actions.reload(), 'c+s+r': () => actions.hard(), 'c+f5': () => actions.hard(), 'c+f': () => browser.startFind(), 'c+tab': () => actions.step(1), 'c+s+tab': () => actions.step(-1), 'c+pagedown': () => actions.step(1), 'c+pageup': () => actions.step(-1),
+    'a+arrowleft': () => actions.back(), 'a+arrowright': () => actions.forward(), 'a+home': () => actions.home(), 'c+d': () => actions.mark(), 'c+h': () => browser.inner('history'), 'c+j': () => browser.inner('downloads'), 'c+p': () => actions.print(), 'c+s': () => actions.save(), 'c+=': () => browser.zoom(1), 'c++': () => browser.zoom(1), 'c+s++': () => browser.zoom(1), 'c+-': () => browser.zoom(-1), 'c+0': () => browser.zoom(0), f11: () => actions.full(), f12: () => actions.tools(), 'c+s+i': () => actions.tools(), 'c+s+x': () => { guard.stopped ? guard.go() : guard.stop(); }, 'c+n': () => actions.tab() };
+  for (let i = 1; i <= 9; i++) KEYS['c+' + i] = () => actions.nth(i);
+  const hear = (wc, t) => wc.on('before-input-event', (e, i) => {
+    if (i.type !== 'keyDown') return; if (i.key === 'Escape' && (browser.find || browser.dropOpen) && !browser.pop) { browser.hideDrop(); if (browser.find) actions.findStop(); return; }
+    if (t?.page?.on && Date.now() - (t.aiKey || 0) < 400) return;   // the AI's own key presses stay in the page
+    const k = [(i.control || i.meta) && 'c', i.alt && 'a', i.shift && 's', i.key.toLowerCase()].filter(Boolean).join('+'); if (Object.hasOwn(KEYS, k) && !browser.pop) { e.preventDefault(); KEYS[k](); }
+  });
+  hear(browser.win.webContents); const fill = browser.fill.bind(browser); browser.fill = (t, c) => { fill(t, c); hear(t.wc, t); const p = t.page.press.bind(t.page); t.page.press = k => { t.aiKey = Date.now(); return p(k); }; };
+
+  const welcome = () => popup({ welcome: true });
+  const keepTabs = () => save('tabs.json', { list: browser.tabs.filter(t => t.kind === 'page' && t.space === 'me' && !t.owner && /^https?:/.test(t.url)).map(t => ({ url: t.url, title: t.title, on: t.id === browser.active })) }, true);
+  const asked = argv => argv.slice(1).filter(a => /^https?:\/\//i.test(a) || (/\.(html?|pdf|svg)$/i.test(a) && nfs.existsSync(a))).map(a => /^https?:/i.test(a) ? a : require('node:url').pathToFileURL(path.resolve(a)).href);
+  app.on('second-instance', (_e, argv) => { if (argv.includes('--quit')) return void browser.win.close(); try { engine.up(); } catch {} const w = browser.win; if (w.isMinimized()) w.restore(); w.show(); w.focus(); for (const u of asked(argv)) browser.make({ url: u }); });
+  const old = settings.reopen ? load('tabs.json', { list: [] }).list : []; for (const o of old) browser.make({ url: o.url, show: false }).title = o.title; const on = old.findIndex(o => o.on); if (on >= 0) browser.show(browser.tabs[on].id);
+  for (const u of asked(process.argv)) browser.make({ url: u }); if (!browser.tabs.length) browser.make({ inner: 'start' });
+  setInterval(() => { if (!quitting) keepTabs(); }, 20000);
+  let screens = 0; const up = () => { if (++screens === 2) { push(); try { engine.up(); } catch (e) { note(e); } if (!settings.welcomed) welcome(); } }; browser.win.webContents.once('did-finish-load', up); browser.over.webContents.once('did-finish-load', up);
+  browser.win.on('close', () => { if (!quitting) { quitting = true; keepTabs(); } done(); memory.flush(); flush(); try { writeWhole(inDir('socket.json'), JSON.stringify({ ...JSON.parse(nfs.readFileSync(inDir('socket.json'), 'utf8')), port: 0 })); } catch {} }); browser.win.on('closed', () => app.quit());
+  if (win32 && root) browser.win.setAppDetails({ appId: 'MikesModdingWorkshop.PlugBrowser', appIconPath: path.join(root, 'Plug Browser.exe'), appIconIndex: 0, relaunchCommand: `"${path.join(root, 'Plug Browser.exe')}"`, relaunchDisplayName: 'Plug Browser' });
+
+  startMcp({ guard, tools, run, version: VERSION, port: settings.port, log: note }).then(m => { mcp = m; tellHelper(); if (!m.port) browser.tell('AIs can\'t plug in right now, because Windows wouldn\'t give Plug Browser a place to listen. Restarting the PC usually fixes that.', null, true); changed(); });
+  if (packed && engine.root) { const c = engine.changed; let said = false; engine.changed = () => { c(); if (engine.state.ready && !said) { said = true; browser.tell(`Chromium ${engine.state.ready} is ready. It starts being used the next time you open Plug Browser.`, { label: 'Restart now', restart: true }, true); } }; }
+}
