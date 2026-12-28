@@ -34,5 +34,5 @@ switch ($What) {
   "size" { foreach ($w in $all) { $null = [Desk]::ShowWindow($w, 9); $null = [Desk]::MoveWindow($w, 40, 40, [int]$A, [int]$B, $true) } }
   "minimise" { foreach ($w in $all) { $null = [Desk]::ShowWindow($w, 6) } }
   "close" { foreach ($w in $all) { $null = [Desk]::PostMessage($w, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } }
-  "windows" { foreach ($w in $all) { $b = New-Object Desk+Box; $null = [Desk]::GetWindowRect($w, [ref]$b); "$($b.right - $b.left)x$($b.bottom - $b.top)" } }
+  "windows" { foreach ($w in $all) { $box = New-Object Desk+Box; $null = [Desk]::GetWindowRect($w, [ref]$box); "$($box.right - $box.left)x$($box.bottom - $box.top)" } }
 }
