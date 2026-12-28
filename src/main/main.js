@@ -34,7 +34,7 @@ else if (process.argv.includes('--unplug')) app.whenReady().then(async () => {  
 else app.whenReady().then(start).catch(note);
 
 function start() {
-  const settings = load('settings.json', { search: 'Google', home: '', show_bookmarks: true, reopen: true, ai_sees: 'own', ask_pay: true, ask_send: true, ask_secret: true, ask_files: true, ai_scripts: false, follow: true, site_memory: true, port: 47870, welcomed: false });
+  const settings = load('settings.json', { search: 'Google', home: '', show_bookmarks: true, reopen: true, ai_sees: 'own', ask_pay: true, ask_send: true, ask_secret: true, ask_files: true, ai_scripts: false, follow: true, site_memory: true, light: 'off', port: 47870, welcomed: false });
   const marks = load('bookmarks.json', { list: [] }), history = new Log('history.jsonl'); history.trim();
   let downloads = load('downloads.json', { list: [] }).list; downloads.forEach(d => { if (d.state === 'going') d.state = 'stopped'; }); const items = new Map();
   let browser, mcp = { port: 0 }, pops = [], timer = null, quitting = false;
@@ -73,18 +73,22 @@ function start() {
       if (t?.ask) { t.ask = false; item.setSaveDialogOptions({ defaultPath: path.join(folder, clean) }); }
       else { let p = path.join(folder, clean); for (let i = 1; nfs.existsSync(p) || downloads.some(d => d.path === p && d.state === 'going'); i++) p = path.join(folder, `${name} (${i})${ext}`); item.setSavePath(p); }
       const d = { id: Date.now() + '-' + (++guard.n), at: Date.now(), name: clean, url: item.getURL(), path: item.getSavePath(), got: 0, size: item.getTotalBytes(), state: 'going', ai: who === 'ai' || !!t?.shared };
-      downloads.unshift(d); downloads.length = Math.min(downloads.length, 300); items.set(d.id, item);
+      downloads.unshift(d); downloads.length = Math.min(downloads.length, 300); items.set(d.id, item); if (t) t.fetching = (t.fetching || 0) + 1;
       const upd = () => { d.path = item.getSavePath() || d.path; d.name = path.basename(d.path || clean); d.got = item.getReceivedBytes(); d.size = item.getTotalBytes(); changed(); };
-      item.on('updated', upd); item.on('done', (_x, s) => { upd(); d.state = s === 'completed' ? 'done' : 'stopped'; items.delete(d.id); save('downloads.json', { list: downloads }); changed(); if (d.state === 'done') browser.tell(`${d.name} is downloaded.`, { label: 'Show downloads', inner: 'downloads' }); });
+      item.on('updated', upd); item.on('done', (_x, s) => { if (t) t.fetching--; upd(); d.state = s === 'completed' ? 'done' : 'stopped'; items.delete(d.id); save('downloads.json', { list: downloads }); changed(); if (d.state === 'done') browser.tell(`${d.name} is downloaded.`, { label: 'Show downloads', inner: 'downloads' }); });
       if (t && !t.url && t.from) browser.close(t.id);   // a tab that only came to fetch a file
       changed();
     });
   }
+  // ---- light mode leaves out what weighs most: pictures, video and sound, and web fonts
+  const light = () => { for (const who of ['me', 'ai']) { const on = settings.light === 'all' || settings.light === 'ai' && who === 'ai'; browser.space(who).webRequest.onBeforeRequest(...(on ? [{ urls: ['http://*/*', 'https://*/*'], types: ['image', 'media', 'font'] }, (d, ok) => { const t = browser.tabs.find(x => x.wc?.id === d.webContentsId); ok({ cancel: !!t && !t.pictures }); }] : [null])); } };
+  light(); setInterval(() => browser.rest(), 30000);
   app.on('login', (e, wc, _d, info, ok) => { const t = browser.tabs.find(x => x.wc === wc); if (!t || t.space === 'ai') return; e.preventDefault(); popup({ title: `${info.host} wants a user name and password`, text: info.realm ? `It says: ${String(info.realm).slice(0, 120)}` : '', fields: [{ id: 'user', label: 'User name' }, { id: 'pass', label: 'Password', secret: true }], yes: 'Sign in', no: 'Cancel' }).then(a => a ? ok(a.user, a.pass) : ok()); });
 
   // ---- the AI side
+  let words; const guide = () => words ||= nfs.readFileSync(path.join(__dirname, 'AGENTS.md'), 'utf8');
   const memory = new Memory({ base: u => browser.base(u), on: () => settings.site_memory }); memory.tidy();
-  let made = '', list; const tools = () => { const k = [settings.ai_scripts, settings.site_memory].join(); if (made !== k) { made = k; list = makeTools({ browser, guard, settings: setting, downloads: () => downloads, memory }); } return list; };
+  let made = '', list; const tools = () => { const k = [settings.ai_scripts, settings.site_memory, settings.light].join(); if (made !== k) { made = k; list = makeTools({ browser, guard, settings: setting, downloads: () => downloads, memory, guide }); } return list; };
   const locks = new Map();
   const run = async (who, tool, args, signal) => {
     const live = guard.live.get(who.id) || {}; guard.live.set(who.id, live); const ai = { id: who.id, name: who.name, live };
@@ -103,7 +107,7 @@ function start() {
       const k = tab?.id ?? 'none', before = locks.get(k) || Promise.resolve(); let free; const mine = new Promise(r => { free = r; }); locks.set(k, before.then(() => mine)); 
       try {
         await before; still();
-        if (tab) { await tab.page.attach(); tab.busy = Date.now(); browser.layout(); }
+        if (tab?.nap) await Promise.race([browser.wake(tab, !tool.how.opens), new Promise(r => setTimeout(r, 12000))]); still(); if (tab) { await tab.page.attach(); tab.busy = Date.now(); browser.layout(); }
         live.doing = tool.how.says(args, ''); live.where = tab ? browser.siteOf(tab.url) : ''; live.working = true; changed();
         const beat = setInterval(() => { if (tab) tab.busy = Date.now(); }, 1000);
         try { out = await tool.work(args, ai, still, tab, w => { words = w; }); } finally { clearInterval(beat); }
@@ -137,8 +141,8 @@ function start() {
     const ais = guard.ais.map(x => { const l = guard.live.get(x.id) || {}; return { id: x.id, name: x.name, used: x.used || 0, doing: l.working ? l.doing : '', where: l.where || '', tab: browser.get(l.tab) ? l.tab : null, on: !!l.at && now - l.at < 10 * 60000, app: APPS.some(p => p.id === x.id) }; });
     browser.win.webContents.send('say', 'state', {
       size: SIZE, version: VERSION, chrome: process.versions.chrome, test: /beta|alpha/.test(process.versions.electron) ? process.versions.electron : '', full: browser.full, panel: browser.panel, find: browser.find, note: browser.note, frame: browser.frame(), left: process.platform !== 'win32',
-      tabs: browser.tabs.map(t => ({ id: t.id, title: t.title || (t.url ? browser.siteOf(t.url) : t.inner ? INNER[t.inner] : 'New tab'), icon: t.icon, loading: t.loading, inner: t.inner, ai: t.space === 'ai' || !!t.owner, shared: t.shared, busy: browser.busy(t) })), active: browser.active,
-      now: a && { id: a.id, kind: a.kind, inner: a.inner, url: a.inner || a.url === 'about:blank' ? '' : a.url, title: a.title, error: a.error, loading: a.loading, back: !!nav?.canGoBack(), forward: !!nav?.canGoForward(), zoom: a.wc ? Math.round(a.wc.getZoomFactor() * 100) : 100, ai: a.space === 'ai' || !!a.owner, seen: browser.allowed(a), shared: a.shared, busy: browser.busy(a), marked: marks.list.some(m => m.url === a.url) },
+      tabs: browser.tabs.map(t => ({ id: t.id, title: t.title || (t.url ? browser.siteOf(t.url) : t.inner ? INNER[t.inner] : 'New tab'), icon: t.icon, loading: t.loading, inner: t.inner, ai: t.space === 'ai' || !!t.owner, shared: t.shared, busy: browser.busy(t), nap: !!t.nap })), active: browser.active,
+      now: a && { id: a.id, kind: a.kind, inner: a.inner, url: a.inner || a.url === 'about:blank' ? '' : a.url, title: a.title, error: a.error, loading: a.loading, back: !!nav?.canGoBack(), forward: !!nav?.canGoForward(), zoom: a.wc ? Math.round(a.wc.getZoomFactor() * 100) : 100, ai: a.space === 'ai' || !!a.owner, seen: browser.allowed(a), shared: a.shared, bare: browser.light(a) && !a.pictures && a.kind === 'page', busy: browser.busy(a), marked: marks.list.some(m => m.url === a.url) },
       marks: marks.list, settings, engines: Object.keys(ENGINES), stopped: guard.stopped, ais, asks: guard.asks.map(({ waits, sign, ...q }) => q), feed: guard.feed, downloads: downloads.slice(0, 200), sites: memory.count(), port: mcp.port, engine: engine.root ? engine.state : { off: true }, update: update.state, folder: settings.downloads || app.getPath('downloads'),
     });
   };
@@ -150,6 +154,7 @@ function start() {
     go: text => { const t = browser.now(), url = browser.address(text); if (!url || !t) return; browser.hideDrop(); if (/^(javascript|data):/i.test(url)) return; browser.go(t, url, !/^[a-z-]+:/i.test(text.trim())); t.wc.focus(); },
     open: (url, show = true) => { browser.make({ url: browser.address(url), show }); }, back: pageOnly(t => t.wc.navigationHistory.goBack()), forward: pageOnly(t => t.wc.navigationHistory.goForward()),
     reload: pageOnly(t => { if (t.error) { t.error = null; browser.layout(); t.wc.loadURL(t.url).catch(() => {}); } else t.wc.reload(); }), hard: pageOnly(t => t.wc.reloadIgnoringCache()), halt: pageOnly(t => t.wc.stop()),
+    pictures: pageOnly(t => browser.pictures(t)), rest: ms => browser.rest(ms),
     home: () => { const t = browser.now(); if (settings.home) actions.go(settings.home); else browser.make({ inner: 'start' }); void t; },
     show: id => browser.show(id), close: id => browser.close(id ?? browser.active), tab: () => { browser.make({ inner: 'start' }); browser.win.webContents.focus(); browser.say('address'); }, reopen: () => browser.reopen(), move: (id, to) => browser.move(id, to),
     inner: name => { if (INNER[name]) browser.inner(name); }, step: n => { const i = browser.tabs.findIndex(t => t.id === browser.active), l = browser.tabs.length; browser.show(browser.tabs[(i + n + l) % l].id); }, nth: n => { const t = n === 9 ? browser.tabs.at(-1) : browser.tabs[n - 1]; if (t) browser.show(t.id); },
@@ -159,12 +164,13 @@ function start() {
     find: () => browser.startFind(), findText: (t, back, again) => browser.doFind(t, back, again), findStop: () => { browser.stopFind(); browser.now()?.wc?.focus(); },
     panel: () => { browser.panel = !browser.panel; browser.layout(); changed(); }, noteStop: () => browser.hideNote(), noteDo: () => { const b = browser.note?.button; browser.note = null; browser.layout(); changed(); if (b?.url) browser.make({ url: b.url, space: b.space }); if (b?.inner) browser.inner(b.inner); if (b?.restart) actions.restart(); if (b?.update) actions.update(); },
     share: on => { const t = browser.now(); if (t) browser.share(t, on); }, stop: () => { guard.stop(); }, carryOn: () => guard.go(), answer: (id, ok) => guard.reply(id, ok), watch: id => browser.show(id),
-    set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; settings[k] = v; if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'ai_scripts' || k === 'site_memory') tellHelper(); },
+    set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; settings[k] = v; if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'light') { light(); for (const t of browser.tabs) t.pictures = false; } if (['ai_scripts', 'site_memory', 'light'].includes(k)) tellHelper(); },
     folder: async () => { const r = await dialog.showOpenDialog(browser.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.downloads || app.getPath('downloads') }); if (r.filePaths[0]) { settings.downloads = r.filePaths[0]; keep(); } },
     apps: () => connect.list(), plug: async id => { try { await connect.plug(id); return {}; } catch (e) { return { bad: e.message }; } }, unplug: id => connect.unplug(id),
     other: name => { name = String(name || '').trim().slice(0, 40) || 'My AI'; const id = 'own-' + Math.random().toString(36).slice(2, 8); guard.plug(id, name); return actions.link(id); },
     link: id => { const a = guard.ais.find(x => x.id === id); return a && { id, name: a.name, url: `http://127.0.0.1:${mcp.port}/mcp`, key: a.key, whole: `http://127.0.0.1:${mcp.port}/mcp/${a.key}`, json: JSON.stringify({ mcpServers: { 'plug-browser': connect.entry(id) } }, null, 2) }; },
     forgetSites: async () => { if (await popup({ title: 'Forget every site?', text: 'AIs start from scratch on each site and learn it again as they go. Your bookmarks and history stay.', yes: 'Forget them', no: 'Keep them' })) { memory.forget(); changed(); } },
+    guideCopy: () => clipboard.writeText(guide()), guideSave: () => { const dir = settings.downloads || app.getPath('downloads'); let f = path.join(dir, 'AGENTS.md'); for (let i = 1; nfs.existsSync(f); i++) f = path.join(dir, `AGENTS (${i}).md`); try { nfs.writeFileSync(f, guide()); browser.tell(`Saved as ${path.basename(f)} in ${dir}.`); if (!process.env.PLUG_DATA) shell.showItemInFolder(f); } catch { browser.tell(`It couldn't be saved in ${dir}.`); } },
     copy: t => clipboard.writeText(String(t)),
     history: q => { done(); const w = String(q || '').toLowerCase(); return past().filter(h => !w || h.url.toLowerCase().includes(w) || (h.title || '').toLowerCase().includes(w)).slice(0, 400); },
     forget: at => { done(); visit.last = null; history.replace(at === 'all' ? [] : history.all().filter(h => h.at !== at)); hist = null; }, activity: () => guard.log.all().reverse().slice(0, 1000), forgetActivity: () => { guard.log.replace([]); guard.feed = []; changed(); },
@@ -194,7 +200,7 @@ function start() {
   const keepTabs = () => save('tabs.json', { list: browser.tabs.filter(t => t.kind === 'page' && t.space === 'me' && !t.owner && /^https?:/.test(t.url)).map(t => ({ url: t.url, title: t.title, on: t.id === browser.active })) }, true);
   const asked = argv => argv.slice(1).filter(a => /^https?:\/\//i.test(a) || (/\.(html?|pdf|svg)$/i.test(a) && nfs.existsSync(a))).map(a => /^https?:/i.test(a) ? a : require('node:url').pathToFileURL(path.resolve(a)).href);
   app.on('second-instance', (_e, argv) => { if (argv.includes('--quit')) return void browser.win.close(); try { engine.up(); } catch {} const w = browser.win; if (w.isMinimized()) w.restore(); w.show(); w.focus(); for (const u of asked(argv)) browser.make({ url: u }); });
-  const old = settings.reopen ? load('tabs.json', { list: [] }).list : []; for (const o of old) browser.make({ url: o.url, show: false }).title = o.title; const on = old.findIndex(o => o.on); if (on >= 0) browser.show(browser.tabs[on].id);
+  const old = settings.reopen ? load('tabs.json', { list: [] }).list : []; for (const o of old) browser.make({ url: o.url, show: false, asleep: settings.light === 'all' }).title = o.title; const on = old.findIndex(o => o.on); if (on >= 0) browser.show(browser.tabs[on].id); else if (old.length && !browser.active) browser.show(browser.tabs[0].id);
   for (const u of asked(process.argv)) browser.make({ url: u }); if (!browser.tabs.length) browser.make({ inner: 'start' });
   setInterval(() => { if (!quitting) keepTabs(); }, 20000);
   let screens = 0; const up = () => { if (++screens === 2) { push(); try { engine.up(); } catch (e) { note(e); } if (!settings.welcomed) welcome(); } }; browser.win.webContents.once('did-finish-load', up); browser.over.webContents.once('did-finish-load', up);

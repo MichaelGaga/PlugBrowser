@@ -47,12 +47,13 @@ export class Browser {
   now() { return this.get(this.active); }
   /// May an AI see this tab at all?
   allowed(t) { return t.kind === 'page' && !t.gone && (t.space === 'ai' || t.shared || this.settings().ai_sees === 'all'); }
-  make({ url = '', inner = null, space = 'me', owner = null, from = null, at = null, show = true, contents = null } = {}) {
+  make({ url = '', inner = null, space = 'me', owner = null, from = null, at = null, show = true, contents = null, asleep = false } = {}) {
     const t = { id: ++this.n, kind: inner ? 'inner' : 'page', inner, space, owner, from, shared: false, title: inner ? INNER[inner] : '', url: '', icon: '', loading: false, error: null, console: [], made: Date.now(), touched: 0, zoom: 1, used: Date.now() };
     this.tabs.splice(at ?? this.tabs.length, 0, t);
+    if (asleep) { t.nap = { entries: [{ url, title: this.siteOf(url) }], index: 0 }; t.url = url; } else {
     if (!inner) this.fill(t, contents);
-    if (url) this.go(t, url);
-    if (show || !this.active) this.show(t.id); else this.layout();
+    if (url) this.go(t, url); }
+    if (show || !this.active && !asleep) this.show(t.id); else this.layout();
     return t;
   }
   fill(t, contents) {
@@ -61,14 +62,28 @@ export class Browser {
     t.view.setBackgroundColor('#ffffff'); t.wc = t.view.webContents; t.page = new Page(t.wc); t.page.moved = (x, y) => this.point(t, x, y);
     this.wire(t);
   }
+  // ---- light mode: which tabs it covers, and putting ones nobody has used for a while to sleep
+  /// 'ai' covers the AIs' own tabs, 'all' covers every tab. A tab whose pictures were asked for loads everything.
+  light(t) { const l = this.settings().light; return !!t && (l === 'all' || l === 'ai' && t.space === 'ai'); }
+  pictures(t) { if (!t?.wc) return; t.pictures = true; t.error = null; this.layout(); this.changed(); return t.wc.reload(); }
+  /// The page goes and its memory with it; the tab stays, with its back and forward, and loads again when it is shown or an AI uses it.
+  async sleep(t) {
+    if (!t.wc || t.nap || t.error || !/^https?:/.test(t.url)) return false; const wc = t.wc, busy = () => t.gone || t.wc !== wc || t.id === this.active || t.loading || this.busy(t) || t.fetching || wc.isCurrentlyAudible() || wc.isDevToolsOpened() || t.page.dialog; if (busy()) return false;
+    // never while something typed would be lost
+    const typed = await wc.executeJavaScriptInIsolatedWorld(991, [{ code: `[...document.querySelectorAll('input,textarea,select,[contenteditable]')].some(e=>e.isContentEditable?e.textContent.trim():e.tagName==='SELECT'?[...e.options].some(o=>o.selected!==o.defaultSelected)&&e.selectedIndex>0:/^(checkbox|radio)$/.test(e.type)?e.checked!==e.defaultChecked:e.type!=='hidden'&&e.value!==e.defaultValue)` }]).catch(() => true); if (typed || busy()) return false;
+    const h = wc.navigationHistory; t.nap = { entries: h.getAllEntries(), index: h.getActiveIndex(), refs: t.page.next }; try { t.page.detach(); } catch {} this.win.contentView.removeChildView(t.view); t.view = t.wc = t.page = null; t.seen = undefined; wc.close(); this.changed(); return true;
+  }
+  /// Fills a sleeping tab again. go: false when a new address is about to be opened in it anyway.
+  wake(t, go = true) { if (!t?.nap) return; const n = t.nap; t.nap = null; this.fill(t); t.quiet = true; this.layout(); this.changed(); t.page.next = n.refs || 1; if (go) return t.wc.navigationHistory.restore({ entries: n.entries, index: n.index }).catch(() => {}); }
+  rest(after = 5 * 60000) { const now = Date.now(); for (const t of this.tabs) if (this.light(t) && t.kind === 'page' && now - Math.max(t.used || 0, t.busy || 0, t.made) > after) this.sleep(t); }
   space(s) { return session.fromPartition(s === 'ai' ? 'persist:ai' : 'persist:me'); }
   wire(t) {
     const wc = t.wc, tell = () => this.changed();
     wc.on('page-title-updated', (_e, title) => { t.title = title; this.visit?.(t, true); tell(); });
     wc.on('page-favicon-updated', (_e, all) => { t.icon = all.find(u => /^(https?|data):/.test(u)) || ''; tell(); });
-    wc.on('did-start-loading', () => { t.loading = true; tell(); }); wc.on('did-stop-loading', () => { t.loading = false; tell(); });
-    const went = (_e, url) => { if (url === 'about:blank' && !t.url) return; const was = t.url; t.url = url; t.error = null; if (was && !this.sameSite(was, url)) t.icon = ''; if (t.shared && !this.sameSite(t.sharedFor, url)) { t.shared = false; t.page.detach(); if (this.active === t.id) this.tell('The AI can\'t see this tab any more, because it moved to another site.'); } this.layout(); this.visit?.(t); tell(); };
-    wc.on('did-navigate', (e, url) => { t.loads = (t.loads || 0) + 1; t.icon = ''; t.title = ''; t.console = []; went(e, url); }); wc.on('did-navigate-in-page', (e, url, main) => main && went(e, url));
+    wc.on('did-start-loading', () => { t.loading = true; tell(); }); wc.on('did-stop-loading', () => { t.loading = false; if (wc.getURL() && wc.getURL() !== 'about:blank') { t.quiet = false; t.title ||= wc.getTitle(); } tell(); });
+    const went = (_e, url) => { if (url === 'about:blank' && (!t.url || t.quiet)) return; const was = t.url; t.url = url; t.error = null; if (was && !this.sameSite(was, url)) t.icon = ''; if (t.shared && !this.sameSite(t.sharedFor, url)) { t.shared = false; t.page.detach(); if (this.active === t.id) this.tell('The AI can\'t see this tab any more, because it moved to another site.'); } this.layout(); if (!t.quiet) this.visit?.(t); tell(); };
+    wc.on('did-navigate', (e, url) => { t.loads = (t.loads || 0) + 1; if (!t.quiet) { t.icon = ''; t.title = ''; } t.console = []; went(e, url); }); wc.on('did-navigate-in-page', (e, url, main) => main && went(e, url));
     wc.on('did-fail-load', (_e, code, why, url, main) => {
       if (!main || code === -3) return;
       if (t.typed && /^https:/.test(url) && [-100, -101, -102, -104, -107, -118, -324].includes(code)) { t.typed = false; return void wc.loadURL(url.replace(/^https:/, 'http:')).catch(() => {}); }   // an address typed without http goes to https first
@@ -80,7 +95,7 @@ export class Browser {
     wc.on('enter-html-full-screen', () => { this.full = true; this.layout(); tell(); }); wc.on('leave-html-full-screen', () => { this.full = false; this.layout(); tell(); });
     wc.on('input-event', (_e, i) => { if (/^(mouseDown|rawKeyDown|keyDown|touchStart|gestureTap)$/.test(i.type)) t.touched = Date.now(); });
     wc.on('focus', () => this.hideDrop()); wc.on('context-menu', (_e, p) => this.menu(t, p));
-    wc.on('destroyed', () => { if (!t.gone && !this.win.isDestroyed()) this.close(t.id); });
+    wc.on('destroyed', () => { if (!t.gone && t.wc === wc && !this.win.isDestroyed()) this.close(t.id); });
     wc.on('will-prevent-unload', e => { e.preventDefault(); });   // leave the page, as the person or the AI asked
     const other = (e, url) => { if (/^(https?|about|blob|data|view-source|chrome-extension|chrome-error):/i.test(url) || (/^file:/i.test(url) && t.space === 'me' && !t.shared && !t.page.on)) return; e.preventDefault(); if (/^(file|chrome|devtools|javascript):/i.test(url)) return; if (t.space === 'ai' || Date.now() - t.touched > 3000) return; this.outside?.(t, url); };
     wc.on('will-navigate', e => other(e, e.url)); wc.on('will-redirect', e => other(e, e.url)); wc.on('will-frame-navigate', e => { if (!e.isMainFrame) other(e, e.url); });
@@ -96,12 +111,12 @@ export class Browser {
     });
   }
   go(t, url, typed = false) {
-    if (t.kind === 'inner') this.fill(t);
+    if (t.kind === 'inner') this.fill(t); if (t.nap) this.wake(t, false); t.quiet = false;
     t.error = null; t.typed = typed; t.title = t.title || this.siteOf(url); if (!t.url) t.url = url; this.layout(); this.changed();
     return t.wc.loadURL(url).catch(() => {});   // what went wrong comes through did-fail-load
   }
   show(id) {
-    const t = this.get(id); if (!t) return; if (this.find) this.stopFind(); this.full = false;
+    const t = this.get(id); if (!t) return; this.wake(t); const last = this.now(); if (last) last.used = Date.now(); if (this.find) this.stopFind(); this.full = false;
     this.active = id; t.used = Date.now(); if (this.note?.once !== id) this.note = this.note?.keep ? this.note : null; this.layout();
     if (t.kind === 'page' && !t.error) t.wc.focus(); else this.win.webContents.focus(); this.changed();
   }
@@ -116,7 +131,7 @@ export class Browser {
   reopen() { const c = this.closed.pop(); if (c) this.make({ url: c.url, at: Math.min(c.at, this.tabs.length) }); }
   inner(name) { const a = this.now(), had = this.tabs.find(t => t.inner === name && name !== 'start'); if (had) return this.show(had.id); if (a?.kind === 'inner' && a.inner === 'start') { a.inner = name; a.title = INNER[name]; this.changed(); this.layout(); } else this.make({ inner: name, at: this.tabs.indexOf(a) + 1 }); }
   move(id, to) { const i = this.tabs.findIndex(t => t.id === id); if (i < 0) return; const [t] = this.tabs.splice(i, 1); this.tabs.splice(Math.max(0, Math.min(to, this.tabs.length)), 0, t); this.changed(); }
-  share(t, on) { if (t.kind !== 'page' || t.space === 'ai') return; t.shared = on; t.sharedFor = t.url; if (!on) { t.page.detach(); this.guard.asks.filter(q => q.tab === t.id).forEach(q => this.guard.reply(q.id, false)); } this.layout(); this.changed(); }
+  share(t, on) { if (t.kind !== 'page' || t.space === 'ai') return; t.shared = on; t.sharedFor = t.url; if (!on && t.page) { t.page.detach(); this.guard.asks.filter(q => q.tab === t.id).forEach(q => this.guard.reply(q.id, false)); } this.layout(); this.changed(); }
 
   // ---- where everything sits
   busy(t) { return !!t && !!t.busy && Date.now() - t.busy < 6000; }

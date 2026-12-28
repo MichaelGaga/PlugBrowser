@@ -5,9 +5,12 @@ A Windows browser on the newest Chromium that you and any AI can both use. AIs p
 - **Use it like any browser**: tabs, bookmarks, history, downloads.
 - **Plug in an AI**: Claude Desktop, ChatGPT and Codex, Cursor, VS Code and LM Studio with one press. Anything else that takes an MCP server gets a link to paste.
 - **You stay in charge**: each AI gets its own tabs, not signed in as you, unless you share one. You see every step it takes, and Stop ends it at once. It asks before it pays, sends, deletes, types a password or uploads a file.
+- **Light mode**: a switch that leaves out pictures, video and web fonts and puts idle tabs to sleep, to use less memory and data. For the AI's tabs only, or for all of them.
 - **It remembers how sites work**: menus, buttons and what leads where, so the next AI doesn't start from scratch. That stays on your PC, and Settings has a switch for it.
 
 **[Download Plug-Browser-Setup.exe](https://github.com/MichaelGaga/PlugBrowser/releases/tag/latest)** from the Latest release. Windows 10 or 11.
+**[AGENTS.md](AGENTS.md)** is the guide for AIs: every way to plug in, every tool, common jobs, and what to do when something goes wrong. A plugged-in AI can read it from inside the browser.
+
 It looks for a newer version when it opens, and puts it in when you press **Update now**. Chromium keeps itself new.
 
 ## Good to know
@@ -32,10 +35,12 @@ Electron (which carries Chromium) with plain JavaScript screens, and small Go pr
 
 **Safety**: it listens on 127.0.0.1 only, with one key for each AI, and refuses web pages. AI tabs have their own cookies, and a shared tab is for that one site only. `run_script` is off unless switched on.
 
+**Light mode**: `light` in the settings is `off`, `ai` or `all`. main.js turns away pictures, video and fonts for those tabs, and browser.js puts tabs nobody has used for 5 minutes to sleep (`sleep`, `wake`), never one with something typed in it. `show_pictures` and the Show pictures button load one tab in full.
+
 **Site memory**: one small file for each site, in the app's `sites` folder. It learns from each page an AI reads and each step that works: menus with addresses, kinds of page (`/item/*`), their buttons and boxes, what leads where, the search address, a cookie notice, and tips AIs leave. The next AI gets it with the first page it opens there, menus it already knows are left out of what it reads, and parts that are new or gone are pointed out and put right. It never keeps typed text, page words or long numbers. People's names are kept out by simple rules, so one on a button can slip through. What was learned in the person's own tabs is kept apart and never told to an AI in its own tabs.
 
 ## Releasing
 
-Change `version` in `package.json` (and `engine` for a newer Electron), write what is new in `release-notes.md`, and push to `main`.
+Change `version` in `package.json` (and `engine` for a newer Electron), run `node build.mjs guide` if a tool has changed, write what is new in `release-notes.md`, and push to `main`.
 GitHub builds it, tests it on a real Windows PC and puts it on Latest. Installed copies then offer the update. An update leaves the Chromium that is installed alone, so new code has to work on the ones people have.
 A push that leaves the version alone is tested but not released.
