@@ -34,7 +34,7 @@ else if (process.argv.includes('--unplug')) app.whenReady().then(async () => {  
 else app.whenReady().then(start).catch(note);
 
 function start() {
-  const settings = load('settings.json', { search: 'Google', home: '', show_bookmarks: true, reopen: true, ai_sees: 'own', ask_pay: true, ask_send: true, ask_secret: true, ask_files: true, ai_scripts: false, follow: true, site_memory: true, light: 'off', port: 47870, welcomed: false });
+  const settings = load('settings.json', { search: 'Google', home: '', show_bookmarks: true, reopen: true, save_history: true, ai_sees: 'own', ask_pay: true, ask_send: true, ask_secret: true, ask_files: true, ai_scripts: false, follow: true, site_memory: true, light: 'off', port: 47870, welcomed: false });
   const marks = load('bookmarks.json', { list: [] }), history = new Log('history.jsonl'); history.trim();
   let downloads = load('downloads.json', { list: [] }).list; downloads.forEach(d => { if (d.state === 'going') d.state = 'stopped'; }); const items = new Map();
   let browser, mcp = { port: 0 }, pops = [], timer = null, quitting = false;
@@ -42,8 +42,8 @@ function start() {
   const guard = new Guard(changed);
   const setting = () => settings, keep = () => { save('settings.json', settings); changed(); };
 
-  // ---- pages the person visited (an AI's own tabs are kept out of History)
-  const visit = (t, title) => { if (t.space !== 'me' || !/^https?:/.test(t.url)) return; const l = visit.last; if (title) { if (l?.url === t.url && t.title && l.title !== t.title) { l.title = t.title; clearTimeout(visit.t); visit.t = setTimeout(done, 1500); } return; } done(); visit.last = { at: Date.now(), url: t.url, title: t.title }; visit.t = setTimeout(done, 1500); };
+  // ---- pages the person visited (an AI's own tabs are kept out of History, and nothing is written while the person has it switched off)
+  const visit = (t, title) => { if (!settings.save_history || t.space !== 'me' || !/^https?:/.test(t.url)) return; const l = visit.last; if (title) { if (l?.url === t.url && t.title && l.title !== t.title) { l.title = t.title; clearTimeout(visit.t); visit.t = setTimeout(done, 1500); } return; } done(); visit.last = { at: Date.now(), url: t.url, title: t.title }; visit.t = setTimeout(done, 1500); };
   const done = () => { clearTimeout(visit.t); if (visit.last && !visit.last.kept) { const { at, url, title } = visit.last; history.add({ at, url, title }); visit.last.kept = true; hist = null; } };
   let hist = null; const past = () => hist ||= history.all().reverse();
 
@@ -164,7 +164,7 @@ function start() {
     find: () => browser.startFind(), findText: (t, back, again) => browser.doFind(t, back, again), findStop: () => { browser.stopFind(); browser.now()?.wc?.focus(); },
     panel: () => { browser.panel = !browser.panel; browser.layout(); changed(); }, noteStop: () => browser.hideNote(), noteDo: () => { const b = browser.note?.button; browser.note = null; browser.layout(); changed(); if (b?.url) browser.make({ url: b.url, space: b.space }); if (b?.inner) browser.inner(b.inner); if (b?.restart) actions.restart(); if (b?.update) actions.update(); },
     share: on => { const t = browser.now(); if (t) browser.share(t, on); }, stop: () => { guard.stop(); }, carryOn: () => guard.go(), answer: (id, ok) => guard.reply(id, ok), watch: id => browser.show(id),
-    set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; settings[k] = v; if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'light') { light(); for (const t of browser.tabs) t.pictures = false; } if (['ai_scripts', 'site_memory', 'light'].includes(k)) tellHelper(); },
+    set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; settings[k] = v; if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'save_history') { done(); visit.last = null; } if (k === 'reopen') keepTabs(); if (k === 'light') { light(); for (const t of browser.tabs) t.pictures = false; } if (['ai_scripts', 'site_memory', 'light'].includes(k)) tellHelper(); },
     folder: async () => { const r = await dialog.showOpenDialog(browser.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.downloads || app.getPath('downloads') }); if (r.filePaths[0]) { settings.downloads = r.filePaths[0]; keep(); } },
     apps: () => connect.list(), plug: async id => { try { await connect.plug(id); return {}; } catch (e) { return { bad: e.message }; } }, unplug: id => connect.unplug(id),
     other: name => { name = String(name || '').trim().slice(0, 40) || 'My AI'; const id = 'own-' + Math.random().toString(36).slice(2, 8); guard.plug(id, name); return actions.link(id); },
@@ -197,7 +197,7 @@ function start() {
   hear(browser.win.webContents); const fill = browser.fill.bind(browser); browser.fill = (t, c) => { fill(t, c); hear(t.wc, t); const p = t.page.press.bind(t.page); t.page.press = k => { t.aiKey = Date.now(); return p(k); }; };
 
   const welcome = () => popup({ welcome: true });
-  const keepTabs = () => save('tabs.json', { list: browser.tabs.filter(t => t.kind === 'page' && t.space === 'me' && !t.owner && /^https?:/.test(t.url)).map(t => ({ url: t.url, title: t.title, on: t.id === browser.active })) }, true);
+  const keepTabs = () => save('tabs.json', { list: !settings.reopen ? [] : browser.tabs.filter(t => t.kind === 'page' && t.space === 'me' && !t.owner && /^https?:/.test(t.url)).map(t => ({ url: t.url, title: t.title, on: t.id === browser.active })) }, true);
   const asked = argv => argv.slice(1).filter(a => /^https?:\/\//i.test(a) || (/\.(html?|pdf|svg)$/i.test(a) && nfs.existsSync(a))).map(a => /^https?:/i.test(a) ? a : require('node:url').pathToFileURL(path.resolve(a)).href);
   app.on('second-instance', (_e, argv) => { if (argv.includes('--quit')) return void browser.win.close(); try { engine.up(); } catch {} const w = browser.win; if (w.isMinimized()) w.restore(); w.show(); w.focus(); for (const u of asked(argv)) browser.make({ url: u }); });
   const old = settings.reopen ? load('tabs.json', { list: [] }).list : []; for (const o of old) browser.make({ url: o.url, show: false, asleep: settings.light === 'all' }).title = o.title; const on = old.findIndex(o => o.on); if (on >= 0) browser.show(browser.tabs[on].id); else if (old.length && !browser.active) browser.show(browser.tabs[0].id);
