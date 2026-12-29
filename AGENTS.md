@@ -15,7 +15,7 @@ The short version:
 
 The person does this once, in Plug Browser: **Plug in an AI** (right side or Settings).
 
-**An app it knows.** One press adds Plug Browser to the app's own settings: Claude Desktop, Claude Code, the ChatGPT app and Codex, Cursor, VS Code (Copilot), LM Studio, Google Antigravity, Gemini CLI and Windsurf. The app has to be opened again afterwards.
+**An app it knows.** One press adds Plug Browser to the app's own settings: Claude Desktop, Claude Code, the ChatGPT app and Codex, Cursor, VS Code (Copilot), LM Studio, Google Antigravity, Gemini CLI, Windsurf, Hermes Agent and OpenCode. The app has to be opened again afterwards.
 
 **Any other app or script.** Under Any other AI, type a name and press **Make a link**. That gives four things to copy:
 
@@ -46,6 +46,21 @@ Codex and other TOML files:
 command = 'C:\Users\<name>\AppData\Local\Programs\Plug Browser\plug-mcp.exe'
 args = ['--ai', 'own-abc123']
 tool_timeout_sec = 120
+```
+
+Hermes Agent, in `config.yaml` in its own folder (`%LOCALAPPDATA%\hermes` on Windows). Plug in also gives Hermes a short skill, `plug-browser`, that says when to use these tools rather than its own browser. In Hermes they are called `mcp__plug_browser__open_page` and so on.
+
+```yaml
+mcp_servers:
+  plug-browser:
+    command: 'C:\Users\<name>\AppData\Local\Programs\Plug Browser\plug-mcp.exe'
+    args: ['--ai', 'hermes']
+```
+
+OpenCode, in `~/.config/opencode/opencode.json`. In OpenCode 1 the tools are called `plug-browser_open_page` and so on. OpenCode 2 runs them from `execute`, as `tools["plug-browser"].open_page({ url })`, and right after it starts they can take a few seconds to show up.
+
+```json
+{ "mcp": { "plug-browser": { "type": "local", "command": ["C:\\Users\\<name>\\AppData\\Local\\Programs\\Plug Browser\\plug-mcp.exe", "--ai", "opencode"], "enabled": true, "timeout": 120000 } } }
 ```
 
 Claude Code: `claude mcp add --scope user plug-browser -- "C:\...\plug-mcp.exe" --ai claude-code`, after the person has pressed Plug in for it.

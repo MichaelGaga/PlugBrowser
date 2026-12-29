@@ -2,9 +2,9 @@
 
 Open it, press **Plug in an AI**, pick the AI app you use, then ask that AI to do something on the web.
 
-New in 1.5.0:
+New in 1.6.0:
 
-- **Close it to the clock**: closing the window leaves Plug Browser on by the clock, so AIs can go on using it. Click its icon there to open it again. Right-click the icon to stop the AI or close Plug Browser. A switch in Settings turns this off.
-- If an AI needs your yes while the window is closed, Windows shows a notification.
+- **Hermes Agent** and **OpenCode** plug in with one press, under **Plug in an AI**. Hermes also gets a short how-to, so it knows when to use Plug Browser.
+- Plugging in leaves the notes and layout in an app's settings file as they were.
 
 Plug Browser updates itself: press **Update** at the top when a new version is out.

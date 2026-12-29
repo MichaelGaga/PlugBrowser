@@ -16,7 +16,7 @@ if (what === 'guide') {
   if (process.argv.includes('check')) { if (now !== was) { console.log('AGENTS.md is behind the tools. Run: node build.mjs guide'); process.exit(1); } console.log('AGENTS.md is up to date'); } else fs.writeFileSync(file, now); process.exit(0);
 }
 fs.rmSync(out('app'), { recursive: true, force: true }); fs.mkdirSync(out('app/ui'), { recursive: true });
-await esbuild.build({ entryPoints: [path.join(here, 'src/main/main.js')], bundle: true, platform: 'node', target: 'node24', format: 'cjs', external: ['electron', 'original-fs'], outfile: out('app/main.js'), logLevel: 'warning', legalComments: 'none', nodePaths: [path.join(here, 'node_modules')] });
+await esbuild.build({ entryPoints: [path.join(here, 'src/main/main.js')], bundle: true, platform: 'node', target: 'node24', format: 'cjs', external: ['electron', 'original-fs'], alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' }, outfile: out('app/main.js'), logLevel: 'warning', legalComments: 'none', nodePaths: [path.join(here, 'node_modules')] });
 for (const f of fs.readdirSync(path.join(here, 'src/ui'))) if (!f.endsWith('.svg') && f !== 'plug.ico') fs.copyFileSync(path.join(here, 'src/ui', f), out('app/ui/' + f));
 fs.copyFileSync(path.join(path.dirname(createRequire(import.meta.url).resolve('@fontsource-variable/hanken-grotesk/package.json')), 'files/hanken-grotesk-latin-wght-normal.woff2'), out('app/ui/hanken.woff2'));
 fs.copyFileSync(path.join(here, 'AGENTS.md'), out('app/AGENTS.md')); fs.writeFileSync(out('app/package.json'), JSON.stringify({ name: pkg.name, productName: pkg.productName, version, main: 'main.js' }));

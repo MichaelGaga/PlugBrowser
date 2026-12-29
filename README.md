@@ -3,7 +3,7 @@
 A Windows browser on the newest Chromium that you and any AI can both use. AIs plug in through MCP.
 
 - **Use it like any browser**: tabs, bookmarks, history (with a switch to not save it), downloads.
-- **Plug in an AI**: Claude Desktop, ChatGPT and Codex, Cursor, VS Code and LM Studio with one press. Anything else that takes an MCP server gets a link to paste.
+- **Plug in an AI**: Claude Desktop, ChatGPT and Codex, Cursor, VS Code, LM Studio, Hermes Agent and OpenCode with one press. Anything else that takes an MCP server gets a link to paste.
 - **You stay in charge**: each AI gets its own tabs, not signed in as you, unless you share one. You see every step it takes, and Stop ends it at once. It asks before it pays, sends, deletes, types a password or uploads a file.
 - **Close it to the clock**: closing the window leaves it on by the clock, so AIs can go on. Right-click its icon to close it for real, or switch this off in Settings.
 - **Light mode**: a switch that leaves out pictures, video and web fonts and puts idle tabs to sleep, to use less memory and data. For the AI's tabs only, or for all of them.
