@@ -290,7 +290,8 @@ export class Page {
     if (full) clip = { x: 0, y: 0, width: all.width, height: Math.min(all.height, 12000) };
     if (ref) { const t = this.at(ref), s = await this.spot(ref), b = await this.run('box', {}, t); clip = { x: Math.max(0, v.pageX + s.x - b.width / 2 - 8), y: Math.max(0, v.pageY + s.y - b.height / 2 - 8), width: b.width + 16, height: b.height + 16 }; }
     const scale = Math.min(1, 1568 / Math.max(clip.width, full ? 1 : clip.height), full ? 8000 / clip.height : 1);
-    const r = await this.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 80, clip: { ...clip, scale }, captureBeyondViewport: full || !!ref }, '', 12000, 'The picture didn\'t come, most likely because the browser\'s window is minimised. read_page still works.');
+    const take = most => this.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 80, clip: { ...clip, scale }, captureBeyondViewport: full || !!ref }, '', most, 'The picture didn\'t come, most likely because the browser\'s window is minimised. read_page still works.');
+    const r = await take(4000).catch(() => { this.wc.invalidate(); return take(10000); });   // a still page in the background now and then waits for something to draw, so have it drawn afresh
     return { data: r.data, scale, width: Math.round(clip.width * scale), height: Math.round(clip.height * scale), cut: full && all.height > 12000 };
   }
   /// Waits for the page to stop loading and settle, but never for long.
