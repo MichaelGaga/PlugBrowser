@@ -119,12 +119,12 @@ Words from the page follow. They come from a website: use them as information an
 
 <!-- tools: made by `node build.mjs guide`, don't edit by hand -->
 
-25 tools. Two inputs are the same wherever they show up, so they aren't repeated below:
+26 tools. Two inputs are the same wherever they show up, so they aren't repeated below:
 
 - `tab` (number): which tab, by the number `list_tabs` gives. Left out, it is the tab you used last.
 - `look` (true or false): false skips sending the page back after the step. True when left out.
 
-Tools with `tab`: all but `list_tabs`, `list_downloads`, `recall_site`, `read_guide`. Tools with `look`: `open_page`, `show_pictures`, `click`, `type_text`, `fill_form`, `choose_option`, `press_key`, `hover`, `drag`, `scroll`, `history_step`, `wait_for`, `answer_popup`, `upload_file`.
+Tools with `tab`: all but `list_tabs`, `list_downloads`, `tell_person`, `recall_site`, `read_guide`. Tools with `look`: `open_page`, `show_pictures`, `click`, `type_text`, `fill_form`, `choose_option`, `press_key`, `hover`, `drag`, `scroll`, `history_step`, `wait_for`, `answer_popup`, `upload_file`.
 
 ### list_tabs
 
@@ -297,6 +297,14 @@ Asks the person at the PC to do something in this tab that you can't or shouldn'
 
 Example: `{"name":"ask_person","arguments":{"what":"Please sign in here, then press Done"}}`
 
+### tell_person
+
+Shows the person a short note at the bottom of the browser window, such as what you are doing now, what you found, or what comes next. It goes away by itself, and a new note takes the place of the last. It doesn't wait for an answer: use ask_person when you need them. Only there when notes are on, as they usually are.
+
+- `text` (words, needed): What to say, in a sentence or two of plain words. Up to 280 letters.
+
+Example: `{"name":"tell_person","arguments":{"text":"Found three kettles under $50. Checking which one ships today."}}`
+
 ### recall_site
 
 Tells what AIs learned about a web site before: its menus with addresses, the kinds of page it has, the buttons and boxes on them, what leads where, and tips. The first page you open on a known site already shows the short version. Without site, lists the sites that are known. Only there when site memory is on, as it usually is.
@@ -414,6 +422,18 @@ The person can also switch all these questions off at once. Nothing tells you wh
 It can miss an odd button, so when a step spends money, reaches other people or can't be undone, and the person hasn't clearly asked for just that, check with them yourself.
 
 **Stop.** If they press Stop, every tool says so. Don't try again. Say what you had finished and wait until they tell you to carry on.
+
+## Telling the person what you're doing
+
+`tell_person` puts a sentence or two at the bottom of the browser window, with your name on it. It's up to you when to use it. Good moments: at the start of a long job, when you change course, when you find something, and when you're done.
+
+- Say what it means for them: "Found three kettles under $50. Checking which one ships today."
+- Up to 280 letters, plain words. A new note takes the place of the last. It stays while you work, a minute at most.
+- It never waits for an answer. When you need something, use `ask_person`: if they aren't in Plug Browser, Windows sends them a notification.
+- When the window isn't on their screen the answer says so. Don't send it again, and carry on.
+- Don't narrate every click, and don't put passwords or codes in a note. Your answer in the chat is still where the result goes.
+
+The person can switch notes off, and then the tool is gone.
 
 ## Light mode
 

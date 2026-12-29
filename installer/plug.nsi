@@ -6,6 +6,7 @@ Target amd64-unicode
 !include WinVer.nsh
 ShowInstDetails show
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\PlugBrowser"
+!define NOTES "Software\Classes\AppUserModelId\MikesModdingWorkshop.PlugBrowser"
 Name "Plug Browser"
 OutFile "${OUT}"
 InstallDir "$LOCALAPPDATA\Programs\Plug Browser"
@@ -107,10 +108,14 @@ Section
   SetErrorLevel 2
   Abort "Chromium didn't arrive. Run this setup again."
   got:
+  CopyFiles /SILENT "$INSTDIR\Plug Browser.exe" "$INSTDIR\engine\Plug Browser.exe"   ; the Start menu entry is pointed here the first time a notification shows
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   StrCmp $Update 1 +3   ; icons the person took away stay away
   CreateShortcut "$DESKTOP\Plug Browser.lnk" "$INSTDIR\Plug Browser.exe"
   CreateShortcut "$SMPROGRAMS\Plug Browser.lnk" "$INSTDIR\Plug Browser.exe"
+  ; the name and picture Windows puts on its notifications
+  WriteRegExpandStr HKCU "${NOTES}" DisplayName "Plug Browser"
+  WriteRegExpandStr HKCU "${NOTES}" IconUri "$INSTDIR\plug.png"
   WriteRegStr HKCU "${KEY}" DisplayName "Plug Browser"
   WriteRegStr HKCU "${KEY}" DisplayVersion "${VERSION}"
   WriteRegStr HKCU "${KEY}" Publisher "Mike's Modding Workshop"
@@ -138,6 +143,9 @@ Section Uninstall
   Delete /REBOOTOK "$INSTDIR\plug-mcp.old"
   Delete "$INSTDIR\Plug Browser.exe"
   Delete "$INSTDIR\Uninstall.exe"
+  Delete "$INSTDIR\plug.png"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${KEY}"
+  DeleteRegKey HKCU "${NOTES}"
+  DeleteRegKey HKCU "Software\Classes\CLSID\{6C0B7B6E-5E0F-4B52-9D0B-3C7A51E2F8A4}"
 SectionEnd

@@ -2,10 +2,10 @@
 
 Open it, press **Plug in an AI**, pick the AI app you use, then ask that AI to do something on the web.
 
-New in 1.8.1:
+New in 1.9.0:
 
-- AIs can take pictures of pages while Plug Browser is minimised. It stays minimised, and nothing pops up.
-- While it is minimised or closed to the clock, AIs can also use parts of a page that come from another site, such as a chat or sign-in box.
-- Pictures come faster.
+- **Notifications**: when an AI needs you and you're in another program, Windows sends you a notification. It waits until you answer, and a click takes you straight to the question.
+- **Notes from the AI**: an AI can write a line or two at the bottom of the window about what it's doing. It goes away by itself.
+- Both have a switch in Settings, under **Messages from AIs**.
 
 Plug Browser updates itself: press **Update** at the top when a new version is out.

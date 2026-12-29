@@ -1,4 +1,4 @@
-# What the tests need from Windows itself:  desk.ps1 picture <file> | size <across> <down> | minimise | big | close | windows | front | tray click|menu|close
+# What the tests need from Windows itself:  desk.ps1 picture <file> | size <across> <down> | minimise | big | close | windows | front | tray click|menu|close | quiet | note | links | startmenu
 param([string]$What, [string]$A, [string]$B)
 $ErrorActionPreference = "Stop"
 Add-Type @"
@@ -19,6 +19,10 @@ public static class Desk {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint what, uint x, uint y, uint data, IntPtr more);
+  [DllImport("ntdll.dll")] static extern int NtUpdateWnfStateData(ref ulong name, ref uint data, int size, IntPtr t, IntPtr s, uint stamp, bool check);
+  public static int Loud() { ulong name = 0x0D83063EA3BF1C75UL; uint off = 0; return NtUpdateWnfStateData(ref name, ref off, 4, IntPtr.Zero, IntPtr.Zero, 0, false); }
   public static string Front() { var w = GetForegroundWindow(); var t = new StringBuilder(300); GetWindowText(w, t, 300); return w + " " + t; }
   public static IntPtr[] Mine() {
     var found = new List<IntPtr>();
@@ -46,6 +50,10 @@ switch ($What) {
     foreach ($m in $press) { foreach ($id in 1..6) { $null = [Desk]::PostMessage($host1, 0x8001, [IntPtr]$id, [IntPtr]$m) } }; "pressed"
   }
   "front" { "$([Desk]::Front()) | $(@($all | Where-Object { [Desk]::IsIconic($_) }).Count) minimised" }
+  "quiet" { "switched off, answer $([Desk]::Loud())" }   # Do not disturb holds notifications back, and GitHub's PC has it on
+  "note" { Add-Type -AssemblyName System.Windows.Forms; $s = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $null = [Desk]::SetCursorPos($s.Width - 220, $s.Height - 200); Start-Sleep -Milliseconds 400; [Desk]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 80; [Desk]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero); "pressed where the notification is" }
+  "links" { $sh = New-Object -ComObject WScript.Shell; Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter *lug*.lnk | ForEach-Object { "Start menu: $($_.Name) opens $($sh.CreateShortcut($_.FullName).TargetPath)" } }
+  "startmenu" { Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Plug Browser.lnk"; Start-Sleep -Seconds 4; [Desk]::Front() }
   "restore" { foreach ($w in $all) { $null = [Desk]::ShowWindow($w, 9) } }
   "windows" { foreach ($w in $all) { $box = New-Object Desk+Box; $null = [Desk]::GetWindowRect($w, [ref]$box); "$($box.right - $box.left)x$($box.bottom - $box.top)" } }
 }

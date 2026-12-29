@@ -18,7 +18,10 @@ func main() {
 	if real, e := filepath.EvalSymlinks(self); e == nil {
 		self = real
 	}
-	dir := filepath.Join(filepath.Dir(self), "engine")
+	dir := filepath.Dir(self)
+	if filepath.Base(dir) != "engine" { // a second copy lives in engine/, where Windows' notifications look for the program to open
+		dir = filepath.Join(dir, "engine")
+	}
 	name := "plug-browser"
 	if runtime.GOOS == "windows" {
 		name = "Plug Browser.exe"

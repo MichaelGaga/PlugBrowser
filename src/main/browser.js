@@ -21,9 +21,9 @@ export class Browser {
     if (w.max) this.win.maximize();
     this.win.setMenuBarVisibility(false);
     this.win.loadFile(path.join(ui, 'index.html'));
-    const own = file => { const v = new WebContentsView({ webPreferences: { preload: path.join(ui, 'preload.cjs'), partition: 'ui', sandbox: true, contextIsolation: true } }); v.setBackgroundColor('#00000000'); v.webContents.loadFile(path.join(ui, file)); return v; };
+    this.mine = new Set(); const keepOut = wc => { this.mine.add(wc); wc.on('will-navigate', e => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); }; keepOut(this.win.webContents);
+    const own = this.own = file => { const v = new WebContentsView({ webPreferences: { preload: path.join(ui, 'preload.cjs'), partition: 'ui', sandbox: true, contextIsolation: true } }); v.setBackgroundColor('#00000000'); v.webContents.loadFile(path.join(ui, file)); keepOut(v.webContents); return v; };
     this.over = own('over.html'); this.drop = own('drop.html'); this.hand = own('hand.html');
-    for (const wc of [this.win.webContents, this.over.webContents, this.drop.webContents, this.hand.webContents]) { wc.on('will-navigate', e => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); }
     this.win.once('ready-to-show', () => { if (!process.env.PLUG_HIDDEN) this.win.show(); });
     const re = () => { this.layout(); this.keepWindow(); }; this.win.on('resize', re); this.win.on('move', () => this.keepWindow()); this.win.on('maximize', re); this.win.on('unmaximize', re);
     this.win.on('enter-full-screen', () => this.layout()); this.win.on('leave-full-screen', () => this.layout());
@@ -185,17 +185,27 @@ export class Browser {
       const see = !!(top || t.page.on); if (t.seen !== see) { t.view.setVisible(see); t.seen = see; }
       if (!top) order.push(t.view);
     }
-    if (front && this.staged !== a) order.push(a.view); if (this.pointer) order.push(this.hand); if (this.dropOpen) order.push(this.drop); if (this.pop) order.push(this.over);
+    if (front && this.staged !== a) order.push(a.view); if (this.pointer) order.push(this.hand); if (this.said?.high && !this.full) { const w = Math.min(560, f.width - 40); this.saidBox.setBounds({ x: Math.round(f.x + (f.width - w) / 2), y: f.y + f.height - this.said.high - 14, width: w, height: this.said.high }); order.push(this.saidBox); } if (this.dropOpen) order.push(this.drop); if (this.pop) order.push(this.over);
     if (this.pop) this.over.setBounds({ x: 0, y: 0, width: whole.width, height: whole.height });
     // only touch the pile when it has changed, because moving a view takes the typing cursor away from it
     const have = v.children; for (const c of have) if (!order.includes(c)) v.removeChildView(c);
-    if (order.some((c, i) => v.children[i] !== c)) order.forEach(c => v.addChildView(c));
+    const from = order.findIndex((c, i) => v.children[i] !== c); if (from >= 0) order.slice(from).forEach(c => v.addChildView(c));
   }
   point(t, x, y) {
     if (this.active !== t.id || t.error || this.pop) return; const b = t.view.getBounds(); const px = Math.round(b.x + x * t.wc.getZoomFactor()), py = Math.round(b.y + y * t.wc.getZoomFactor());
     this.hand.setBounds({ x: px - 3, y: py - 3, width: 150, height: 44 }); if (!this.pointer) { this.pointer = true; this.hand.webContents.send('say', 'who', this.guard.ais.find(x => this.guard.live.get(x.id)?.tab === t.id)?.name || 'AI'); this.layout(); }
     clearTimeout(this.handTimer); this.handTimer = setTimeout(() => { this.pointer = false; this.layout(); }, 1600);
   }
+  /// An AI's words to the person, in a small box at the bottom of the page. Says whether they can see it now.
+  async sayFor(name, id, text) {
+    if (this.away() || this.win.isMinimized() || this.full) return false;
+    if (!this.saidBox) { this.saidBox = this.own('said.html'); this.saidReady = new Promise(r => this.saidBox.webContents.once('did-finish-load', r)); }
+    await this.saidReady; if (this.win.isDestroyed()) return false; this.said = { ai: id, at: Date.now(), read: 6000 + text.length * 60, high: this.said?.high || 0 }; this.saidBox.webContents.send('say', 'said', { name, text }); return true;
+  }
+  saidSize(h) { if (!this.said) return; this.said.high = Math.min(400, Math.max(40, Math.ceil(+h) || 0)); this.layout(); }
+  unsay() { if (!this.said) return; this.said = null; this.layout(); }
+  /// The words stay while the AI works, long enough to read, and a minute at most.
+  fade() { const s = this.said; if (!s) return; const now = Date.now(), l = this.guard.live.get(s.ai) || {}; if (now - s.at > 60000 || now - s.at > s.read && !l.working && now - (l.at || 0) > 12000) this.unsay(); }
   tell(text, button = null, keep = false) { this.note = { text, button, keep, once: this.active }; this.layout(); this.changed(); }
   hideNote() { this.note = null; this.layout(); this.changed(); }
 

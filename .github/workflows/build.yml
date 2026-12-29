@@ -36,7 +36,7 @@ jobs:
         run: |
           node build.mjs guide check; node build.mjs dev; (cd bridge && go vet ./... && go test ./...); mkdir -p pictures; export DISPLAY=:9 PICS="$PWD/pictures"
           Xvfb :9 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 2; DISPLAY=:9 openbox >/dev/null 2>&1 &
-          for t in names plugs engine update ai light memory hidden tray me; do echo "== $t"; node "tests/$t.mjs" || bad="$bad $t"; done; [ -z "$bad" ] || { echo "failed:$bad"; exit 1; }
+          for t in names plugs engine update ai light memory hidden tray notes me; do echo "== $t"; node "tests/$t.mjs" || bad="$bad $t"; done; [ -z "$bad" ] || { echo "failed:$bad"; exit 1; }
       - name: Make the installer, and an old one to update from
         run: |
           export GOWINRES="$(go env GOPATH)/bin/go-winres"
@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: { part: [ai, me, "memory hidden light", "tray plugs idle", asks] }
+      matrix: { part: [ai, me, "memory hidden light", "tray plugs idle", asks, notes] }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -144,7 +144,7 @@ jobs:
         with: { pattern: "*pictures*", path: shots }
       - run: |
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -q --orphan test-pictures; git rm -rqf --cached .; git add -f shots; git commit -qm "Pictures from run $GITHUB_RUN_ID"; git push -qf origin test-pictures
+          git checkout -q --orphan from-this-run; git rm -rqf --cached .; git add -f shots; git commit -qm "Pictures from run $GITHUB_RUN_ID"; git push -qf origin HEAD:test-pictures
 
   # An old copy, on a real Windows PC, updates itself from the release that was just made.
   live-update:

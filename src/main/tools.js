@@ -157,6 +157,10 @@ export const tools = (o) => {   // o: { browser, guard, settings, downloads }
       if (r === 'wait') throw new Trouble('They haven\'t answered yet. Make the same call again to keep waiting.');
       return r === 'yes' ? after(tab, 'They say it\'s done.', a, ai) : text('They said not now.');
     }),
+    ...(o.settings().ai_notes ? [T('tell_person', 'Write to the person', 'Shows the person a short note at the bottom of the browser window, such as what you are doing now, what you found, or what comes next. It goes away by itself, and a new note takes the place of the last. It doesn\'t wait for an answer: use ask_person when you need them.', { text: S('What to say, in a sentence or two of plain words. Up to 280 letters.') }, ['text'], { safe: true, says: a => 'Said: ' + String(a.text).slice(0, 280) }, async (a, ai) => {
+      const t = a.text.trim(); if (!t) throw new Trouble('Say something.'); if (t.length > 280) throw new Trouble(`That is ${t.length} letters. Keep it to 280.`);
+      return text(await browser.sayFor(ai.name, ai.id, t) ? 'Shown.' : 'Plug Browser isn\'t on their screen right now, so they\'ll only see this later, in the list of what you did. If you need them, use ask_person.');
+    })] : []),
     ...(o.settings().site_memory ? [
       T('recall_site', 'What is known about a site', 'Tells what AIs learned about a web site before: its menus with addresses, the kinds of page it has, the buttons and boxes on them, what leads where, and tips. The first page you open on a known site already shows the short version. Without site, lists the sites that are known.', { site: S('The site, such as example.com. Left out, you get the list.') }, [], { reads: true, says: a => a.site ? 'Looked up what is known about ' + browser.siteOf(browser.address(a.site)) : 'Looked at the list of known sites' }, async (a, ai) => {
         const t = browser.get(ai.live.tab), book = o.memory.as(o.settings().ai_sees === 'all' || (t && browser.allowed(t) && t.space === 'me') ? 'me' : 'ai');
