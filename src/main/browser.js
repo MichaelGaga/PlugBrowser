@@ -28,7 +28,17 @@ export class Browser {
     const re = () => { this.layout(); this.keepWindow(); }; this.win.on('resize', re); this.win.on('move', () => this.keepWindow()); this.win.on('maximize', re); this.win.on('unmaximize', re);
     this.win.on('enter-full-screen', () => this.layout()); this.win.on('leave-full-screen', () => this.layout());
   }
-  keepWindow() { if (this.win.isMinimized() || this.win.isFullScreen()) return; const max = this.win.isMaximized(); save('window.json', { ...(max ? load('window.json', { width: 1360, height: 860 }) : this.win.getBounds()), max }); }
+  /// Brings the window up, wherever it was.
+  open() { const w = this.win; if (w.isDestroyed()) return; if (this.peeks) this.seen(); if (w.isMinimized()) w.restore(); w.show(); if (this.big) w.maximize(); this.big = false; w.focus(); }
+  away() { return !this.win.isDestroyed() && (!this.win.isVisible() || !!this.peeks); }
+  /// Windows only draws pages of a window that is up. So for a picture while it is closed to the clock, the window is there for a moment, see-through and out of the way.
+  async peek(work) {
+    const w = this.win; if (!this.away() || w.isMinimized()) return work();
+    this.peeks = (this.peeks || 0) + 1; if (this.peeks === 1) { this.big ||= w.isMaximized(); w.setOpacity(0); w.setIgnoreMouseEvents(true); w.setSkipTaskbar(true); w.showInactive(); }
+    try { return await work(); } finally { if (this.peeks && !--this.peeks && !w.isDestroyed()) { w.hide(); this.seen(); } }
+  }
+  seen() { this.peeks = 0; this.win.setIgnoreMouseEvents(false); this.win.setSkipTaskbar(false); this.win.setOpacity(1); }
+  keepWindow() { if (this.peeks || this.win.isMinimized() || this.win.isFullScreen()) return; const max = this.win.isMaximized(); save('window.json', { ...(max ? load('window.json', { width: 1360, height: 860 }) : this.win.getBounds()), max }); }
 
   // ---- addresses
   address(t) {
@@ -62,6 +72,9 @@ export class Browser {
     t.view.setBackgroundColor('#ffffff'); t.wc = t.view.webContents; t.page = new Page(t.wc); t.page.moved = (x, y) => this.point(t, x, y);
     this.wire(t);
   }
+  /// The window was closed to the clock, so nothing of the person's should be left playing out of sight.
+  hush() { for (const t of this.tabs) if (t.space === 'me' && t.wc?.isCurrentlyAudible()) for (const f of t.wc.mainFrame.framesInSubtree) f.executeJavaScript('document.querySelectorAll("video,audio").forEach(m => m.pause())').catch(() => {}); }
+
   // ---- light mode: which tabs it covers, and putting ones nobody has used for a while to sleep
   /// 'ai' covers the AIs' own tabs, 'all' covers every tab. A tab whose pictures were asked for loads everything.
   light(t) { const l = this.settings().light; return !!t && (l === 'all' || l === 'ai' && t.space === 'ai'); }

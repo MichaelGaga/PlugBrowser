@@ -52,7 +52,7 @@ Claude Code: `claude mcp add --scope user plug-browser -- "C:\...\plug-mcp.exe" 
 
 `--ai` is the name the person's Plug Browser gave you, not one you make up. A name it doesn't know is turned away.
 
-**The two ways in differ in one thing.** `plug-mcp.exe` (stdio) can start while the browser is closed, says what the tools are, and opens the browser the first time you use one. The HTTP address only answers while Plug Browser is open.
+**The two ways in differ in one thing.** `plug-mcp.exe` (stdio) can start while the browser is closed, says what the tools are, and opens the browser the first time you use one. The HTTP address only answers while Plug Browser is running. Closing its window usually leaves it running by the clock, and then every tool still works.
 
 **Protocol.** MCP 2026-07-28 and the older 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05. Over HTTP it is streamable HTTP at `/mcp`. The port is 47870, or the next free one after it: use the link the app shows. Give calls a time limit of at least 60 seconds, because a question to the person can take 40.
 

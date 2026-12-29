@@ -1,4 +1,4 @@
-# What the tests need from Windows itself:  desk.ps1 picture <file> | size <across> <down> | minimise | close | windows
+# What the tests need from Windows itself:  desk.ps1 picture <file> | size <across> <down> | minimise | big | close | windows | tray click|menu|close
 param([string]$What, [string]$A, [string]$B)
 $ErrorActionPreference = "Stop"
 Add-Type @"
@@ -15,6 +15,8 @@ public static class Desk {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr w, uint m, IntPtr a, IntPtr b);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
   public static IntPtr[] Mine() {
     var found = new List<IntPtr>();
     EnumWindows((w, x) => { var t = new StringBuilder(300); var c = new StringBuilder(200); GetWindowText(w, t, 300); GetClassName(w, c, 200);
@@ -33,6 +35,12 @@ switch ($What) {
   }
   "size" { foreach ($w in $all) { $null = [Desk]::ShowWindow($w, 9); $null = [Desk]::MoveWindow($w, 40, 40, [int]$A, [int]$B, $true) } }
   "minimise" { foreach ($w in $all) { $null = [Desk]::ShowWindow($w, 6) } }
+  "big" { foreach ($w in $all) { $null = [Desk]::ShowWindow($w, 3) } }
   "close" { foreach ($w in $all) { $null = [Desk]::PostMessage($w, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) } }
+  "tray" { # what Windows itself sends when the icon by the clock is pressed, and then keys for its menu
+    if ($A -eq "close") { Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("{UP}"); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait("{ENTER}"); return }
+    $host1 = [Desk]::FindWindow("Electron_NotifyIconHostWindow", $null); if ($host1 -eq [IntPtr]::Zero) { "no icon"; return }; $press = if ($A -eq "menu") { 0x204, 0x205 } else { 0x201, 0x202 }
+    foreach ($m in $press) { foreach ($id in 1..6) { $null = [Desk]::PostMessage($host1, 0x8001, [IntPtr]$id, [IntPtr]$m) } }; "pressed"
+  }
   "windows" { foreach ($w in $all) { $box = New-Object Desk+Box; $null = [Desk]::GetWindowRect($w, [ref]$box); "$($box.right - $box.left)x$($box.bottom - $box.top)" } }
 }

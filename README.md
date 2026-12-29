@@ -5,6 +5,7 @@ A Windows browser on the newest Chromium that you and any AI can both use. AIs p
 - **Use it like any browser**: tabs, bookmarks, history (with a switch to not save it), downloads.
 - **Plug in an AI**: Claude Desktop, ChatGPT and Codex, Cursor, VS Code and LM Studio with one press. Anything else that takes an MCP server gets a link to paste.
 - **You stay in charge**: each AI gets its own tabs, not signed in as you, unless you share one. You see every step it takes, and Stop ends it at once. It asks before it pays, sends, deletes, types a password or uploads a file.
+- **Close it to the clock**: closing the window leaves it on by the clock, so AIs can go on. Right-click its icon to close it for real, or switch this off in Settings.
 - **Light mode**: a switch that leaves out pictures, video and web fonts and puts idle tabs to sleep, to use less memory and data. For the AI's tabs only, or for all of them.
 - **It remembers how sites work**: menus, buttons and what leads where, so the next AI doesn't start from scratch. That stays on your PC, and Settings has a switch for it.
 
@@ -25,7 +26,7 @@ Electron (which carries Chromium) with plain JavaScript screens, and small Go pr
 
 | Folder | What it is |
 | --- | --- |
-| `src/main` | main.js (start-up, what the buttons do), browser.js (window, tabs), page.js and inpage.js (reading and working a page), tools.js (what an AI can do), guard.js (keys, Stop, questions, log), memory.js (what AIs learned about sites), mcp.js (the socket), connect.js (writes AI apps' settings), engine.js (newer Chromium), update.js (newer Plug Browser), trial.js |
+| `src/main` | main.js (start-up, what the buttons do), browser.js (window, tabs), page.js and inpage.js (reading and working a page), tools.js (what an AI can do), guard.js (keys, Stop, questions, log), memory.js (what AIs learned about sites), mcp.js (the socket), connect.js (writes AI apps' settings), engine.js (newer Chromium), update.js (newer Plug Browser), corner.js (the icon by the clock), trial.js |
 | `src/ui` | The app's own screens |
 | `bridge` | Go: `launcher` is Plug Browser.exe, `helper` is plug-mcp.exe (what AI apps start), `setup` is get-chromium.exe (used once by the installer) |
 | `installer` | Makes `Plug-Browser-Setup.exe` |
@@ -34,6 +35,8 @@ Electron (which carries Chromium) with plain JavaScript screens, and small Go pr
 `npm ci`, then `node build.mjs dev` and `ELECTRON=<path> ./run.sh /tmp/data` runs it on Linux. `installer/make.sh` makes the installer (Node 24+, Go, go-winres and NSIS).
 
 **Safety**: it listens on 127.0.0.1 only, with one key for each AI, and refuses web pages. AI tabs have their own cookies, and a shared tab is for that one site only. `run_script` is off unless switched on.
+
+**Closing to the clock**: with `tray` on, closing only hides the window, and sound and video in the person's tabs stop. Windows doesn't draw a hidden window, so for `take_picture` it is there see-through for a moment (`peek` in browser.js). A second start, a press on the icon or on its notification brings it up. `--quit`, updates and the icon's menu close it for real.
 
 **Light mode**: `light` in the settings is `off`, `ai` or `all`. main.js turns away pictures, video and fonts for those tabs, and browser.js puts tabs nobody has used for 5 minutes to sleep (`sleep`, `wake`), never one with something typed in it. `show_pictures` and the Show pictures button load one tab in full.
 
