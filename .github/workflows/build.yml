@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: { part: [ai, me, "memory hidden light", "tray plugs idle"] }
+      matrix: { part: [ai, me, "memory hidden light", "tray plugs idle", asks] }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }

@@ -27,7 +27,7 @@ Electron (which carries Chromium) with plain JavaScript screens, and small Go pr
 
 | Folder | What it is |
 | --- | --- |
-| `src/main` | main.js (start-up, what the buttons do), browser.js (window, tabs), page.js and inpage.js (reading and working a page), tools.js (what an AI can do), guard.js (keys, Stop, questions, log), memory.js (what AIs learned about sites), mcp.js (the socket), connect.js (writes AI apps' settings), engine.js (newer Chromium), update.js (newer Plug Browser), corner.js (the icon by the clock), trial.js |
+| `src/main` | main.js (start-up, what the buttons do), browser.js (window, tabs), page.js and inpage.js (reading and working a page), tools.js (what an AI can do), guard.js (keys, Stop, questions, log), risk.js (which steps ask first), memory.js (what AIs learned about sites), mcp.js (the socket), connect.js (writes AI apps' settings), engine.js (newer Chromium), update.js (newer Plug Browser), corner.js (the icon by the clock), trial.js |
 | `src/ui` | The app's own screens |
 | `bridge` | Go: `launcher` is Plug Browser.exe, `helper` is plug-mcp.exe (what AI apps start), `setup` is get-chromium.exe (used once by the installer) |
 | `installer` | Makes `Plug-Browser-Setup.exe` |
@@ -36,6 +36,8 @@ Electron (which carries Chromium) with plain JavaScript screens, and small Go pr
 `npm ci`, then `node build.mjs dev` and `ELECTRON=<path> ./run.sh /tmp/data` runs it on Linux. `installer/make.sh` makes the installer (Node 24+, Go, go-winres and NSIS).
 
 **Safety**: it listens on 127.0.0.1 only, with one key for each AI, and refuses web pages. AI tabs have their own cookies, and a shared tab is for that one site only. `run_script` is off unless switched on.
+
+**Questions to the person**: risk.js decides which steps ask first, from what inpage.js says about the thing being pressed: its words, whether it is a real link, what the box around it is about, and for a button with no words its classes, drawing and the text box beside it. tests/asks.mjs lists what must ask and what must not. The words are English.
 
 **Closing to the clock**: with `tray` on, closing only hides the window, and sound and video in the person's tabs stop. Windows doesn't draw a hidden window, so for `take_picture` it is there see-through for a moment (`peek` in browser.js). A second start, a press on the icon or on its notification brings it up. `--quit`, updates and the icon's menu close it for real.
 

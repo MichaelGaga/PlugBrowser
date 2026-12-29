@@ -2,9 +2,9 @@
 
 Open it, press **Plug in an AI**, pick the AI app you use, then ask that AI to do something on the web.
 
-New in 1.7.0:
+New in 1.7.1:
 
-- **Close unused tabs**: a new switch in Settings closes tabs nobody has used for the number of seconds you set. For tabs an AI opened, or for all tabs.
-- It leaves the tab you're looking at, and any with sound, a download, a question for you or something you typed.
+- **It asks you before more of the steps that matter.** Links such as Delete account, buttons that say Confirm or Approve, Yes and OK in a box about deleting or paying, send buttons with no words, and Enter in a chat or a comment box used to go through without a question.
+- The same goes for boxes inside frames, ticks such as "I agree", and a page's own "Are you sure?" box.
 
 Plug Browser updates itself: press **Update** at the top when a new version is out.

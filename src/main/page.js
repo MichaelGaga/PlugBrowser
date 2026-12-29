@@ -69,7 +69,7 @@ export class Page {
         const ctx = await this.world(frame, session);
         const fn = `function(what, args){ return (${inPage})(what, args, this === globalThis ? null : this); }`;
         let objectId;
-        if (at) objectId = (await this.cdp('DOM.resolveNode', { backendNodeId: at.node, executionContextId: ctx }, session)).object.objectId;
+        if (at?.node) objectId = (await this.cdp('DOM.resolveNode', { backendNodeId: at.node, executionContextId: ctx }, session)).object.objectId;
         const r = await this.cdp('Runtime.callFunctionOn', { functionDeclaration: fn, arguments: [{ value: what }, { value: args }], returnByValue: true, awaitPromise: true, ...(objectId ? { objectId } : { executionContextId: ctx }) }, session);
         if (r.exceptionDetails) throw new Trouble(String(r.exceptionDetails.exception?.description || r.exceptionDetails.text).split('\n')[0].replace(/^Error: /, ''));
         return r.result.value;
@@ -197,13 +197,34 @@ export class Page {
     return tree.frame.id;
   }
   /// What sits at a ref or a spot, so the person can be asked about it: its words, and whether it takes a secret.
-  async about(ref) { const t = this.at(ref); return { ...(await this.run('about', {}, t)), name: await this.nameOf(t) }; }
+  async about(ref) { return this.tell(this.at(ref)); }
   async nameOf(t) { try { return tidy((await this.cdp('Accessibility.getPartialAXTree', { backendNodeId: t.node, fetchRelatives: false }, t.session)).nodes[0]?.name?.value || ''); } catch { return ''; } }
   async aboutSpot(x, y) {
-    try { const s = await this.run('scroll'); const n = await this.cdp('DOM.getNodeForLocation', { x: Math.round(x + s.x), y: Math.round(y + s.y), includeUserAgentShadowDOM: false });
-      const t = { session: '', frame: n.frameId, node: n.backendNodeId }; return { ...(await this.run('about', {}, t)), name: await this.nameOf(t) }; } catch { return { words: '' }; }
+    try {
+      let session = '', frame = await this.mainFrame();
+      for (let deep = 0; deep < 8; deep++) {
+        const s = await this.run('scroll', {}, { session, frame }), n = await this.cdp('DOM.getNodeForLocation', { x: Math.round(x + s.x), y: Math.round(y + s.y), includeUserAgentShadowDOM: false }, session), t = { session, frame: n.frameId, node: n.backendNodeId };
+        const d = (await this.cdp('DOM.describeNode', { backendNodeId: t.node }, session)).node, inside = /^I?FRAME$/.test(d.nodeName) && this.frames.get(d.frameId); if (!inside) return await this.tell(t);
+        const c = await this.run('corner', {}, t); x -= c.x; y -= c.y; session = inside; frame = d.frameId;   // a frame from another site: go on looking in there
+      }
+    } catch {} return { words: '' };
   }
-  async aboutFocus() { let frame = await this.mainFrame(); try { const a = await this.run('focus'); return a; } catch { return { words: '', frame }; } }
+  async tell(t) { return { ...(await this.run('about', {}, t)), name: await this.nameOf(t) }; }
+  /// What the keys go to, also when that is in a frame.
+  async aboutFocus() {
+    try {
+      let session = '', frame = await this.mainFrame(), root = null;
+      const find = 'function() { let a = (this === globalThis ? document : this).activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; }';
+      for (let deep = 0; deep < 12; deep++) {
+        const executionContextId = await this.world(frame, session), objectId = root && (await this.cdp('DOM.resolveNode', { backendNodeId: root, executionContextId }, session)).object.objectId;
+        const o = (await this.cdp('Runtime.callFunctionOn', { functionDeclaration: find, ...(objectId ? { objectId } : { executionContextId }) }, session)).result.objectId; if (!o) break;
+        const d = (await this.cdp('DOM.describeNode', { objectId: o }, session)).node, shut = d.shadowRoots?.find(r => r.shadowRootType === 'closed'); if (d.nodeName === 'BODY') break;
+        if (shut && shut.backendNodeId !== root) { root = shut.backendNodeId; continue; } root = null;
+        if (!/^I?FRAME$/.test(d.nodeName)) return await this.tell({ session, frame, node: d.backendNodeId });
+        frame = d.frameId; session = this.frames.get(frame) ?? session;
+      }
+    } catch {} return { words: '' };
+  }
 
   // ---- hands
   async mouse(type, x, y, more = {}) { await this.cdp('Input.dispatchMouseEvent', { type, x, y, pointerType: 'mouse', ...more }); }

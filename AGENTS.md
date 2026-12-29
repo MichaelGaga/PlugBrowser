@@ -396,10 +396,10 @@ The same goes for "prove you're human" checks: `ask_person`, and carry on when t
 
 ## Questions the person gets
 
-Some steps stop and ask the person in Plug Browser first. It goes by the words on what you press, and each kind can be switched off in Settings:
+Some steps stop and ask the person in Plug Browser first. It goes by the words on what you press, or by how it looks when it has none, and each kind can be switched off in Settings:
 
 - **Paying**: Buy, Pay, Place order, Subscribe, Book now, Checkout, Donate and the like
-- **Sending or changing for good**: Send, Post, Publish, Submit, Delete, Accept, Sign, Share and the like
+- **Sending or changing for good**: Send, Post, Publish, Submit, Confirm, Approve, Delete, Accept, Sign, Share and the like, links such as Delete account, Yes or OK in a box about one of these, and Enter in a chat, a comment box or a form
 - **Secrets**: typing into a password, code or card box
 - **Files**: any upload
 
