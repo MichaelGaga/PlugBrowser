@@ -20,7 +20,7 @@ export const powershell = (script, ...a) => execFileSync('powershell.exe', ['-No
 /// A picture of the whole screen.
 export const shot = file => { const f = path.join(PICS, path.basename(file)); try { real ? powershell('desk.ps1', 'picture', path.resolve(f)) : execFileSync('import', ['-window', 'root', f], x11()); } catch (e) { console.log('  no picture ' + f + ': ' + String(e.message).slice(0, 200)); } };
 /// What a person does to the window itself: size (across, down), minimise, close.
-export const desk = (what, ...a) => { if (real) return powershell('desk.ps1', what, ...a); if (what === 'close') return execFileSync('xdotool', ['key', 'alt+F4'], x11()); return execFileSync('xdotool', ['search', '--name', 'Plug Browser', ...(what === 'size' ? ['windowsize', ...a.map(String)] : ['windowminimize'])], x11()); };
+export const desk = (what, ...a) => { if (real) return powershell('desk.ps1', what, ...a); if (what === 'close') return execFileSync('xdotool', ['key', 'alt+F4'], x11()); if (what === 'restore') return execFileSync('xdotool', ['search', '--name', '^Plug Browser$', 'windowmap', 'windowactivate'], x11()); return execFileSync('xdotool', ['search', '--name', 'Plug Browser', ...(what === 'size' ? ['windowsize', ...a.map(String)] : ['windowminimize'])], x11()); };
 /// Starts the program with its own data folder: a plain build with run.sh, the Windows one under Wine with RUN=tests/run-wine.sh, or on Windows itself the program in APP.
 export function start(data, { port = 9333, args = [], env = {} } = {}) {
   const opt = { env: { ...process.env, DBG: port, ...env, ...(real ? { PLUG_DATA: path.resolve(data) } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], detached: !real }, here = f => new URL('../' + f, import.meta.url).pathname;

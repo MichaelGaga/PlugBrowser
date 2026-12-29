@@ -29,16 +29,18 @@ export class Browser {
     this.win.on('enter-full-screen', () => this.layout()); this.win.on('leave-full-screen', () => this.layout());
   }
   /// Brings the window up, wherever it was.
-  open() { const w = this.win; if (w.isDestroyed()) return; if (this.peeks) this.seen(); if (w.isMinimized()) w.restore(); w.show(); if (this.big) w.maximize(); this.big = false; w.focus(); }
-  away() { return !this.win.isDestroyed() && (!this.win.isVisible() || !!this.peeks); }
-  /// Windows only draws pages of a window that is up. So for a picture while it is closed to the clock, the window is there for a moment, see-through and out of the way.
-  async peek(work) {
-    const w = this.win; if (!this.away() || w.isMinimized()) return work();
-    this.peeks = (this.peeks || 0) + 1; if (this.peeks === 1) { this.big ||= w.isMaximized(); w.setOpacity(0); w.setIgnoreMouseEvents(true); w.setSkipTaskbar(true); w.showInactive(); }
-    try { return await work(); } finally { if (this.peeks && !--this.peeks && !w.isDestroyed()) { w.hide(); this.seen(); } }
+  open() { const w = this.win; if (w.isDestroyed()) return; if (w.isMinimized()) w.restore(); w.show(); w.focus(); }
+  away() { return !this.win.isDestroyed() && !this.win.isVisible(); }
+  /// Windows only draws pages of a window that is up. So for a picture while the window is minimised or closed to the clock, the page goes for a moment to a see-through window of its own that takes no clicks and no typing. The real window isn't touched.
+  async peek(t, work) {
+    if (!this.away() && !this.win.isMinimized()) return work();
+    const { width, height } = t.view.getBounds(), wait = ms => new Promise(r => setTimeout(r, ms)); this.stage ||= new BrowserWindow({ show: false, frame: false, focusable: false, skipTaskbar: true, opacity: 0, title: '', hasShadow: false, enableLargerThanScreen: true, webPreferences: { partition: 'ui', sandbox: true } }); const s = this.stage;
+    while (this.staged) await wait(30); this.staged = t;   // one page at a time
+    const fit = async (h, ms) => { s.setContentSize(width, h); t.view.setBounds({ x: 0, y: 0, width, height: h }); await wait(ms); };
+    try { s.setIgnoreMouseEvents(true); s.contentView.addChildView(t.view); t.view.setVisible(true); s.showInactive(); await fit(height, 150); return await work({ tall: h => fit(h, 400) }); }
+    finally { this.staged = null; t.seen = undefined; if (!s.isDestroyed()) s.hide(); if (!t.gone && t.view && !this.win.isDestroyed()) { this.win.contentView.addChildView(t.view, 0); this.layout(); } }
   }
-  seen() { this.peeks = 0; this.win.setIgnoreMouseEvents(false); this.win.setSkipTaskbar(false); this.win.setOpacity(1); }
-  keepWindow() { if (this.peeks || this.win.isMinimized() || this.win.isFullScreen()) return; const max = this.win.isMaximized(); save('window.json', { ...(max ? load('window.json', { width: 1360, height: 860 }) : this.win.getBounds()), max }); }
+  keepWindow() { if (this.win.isMinimized() || this.win.isFullScreen()) return; const max = this.win.isMaximized(); save('window.json', { ...(max ? load('window.json', { width: 1360, height: 860 }) : this.win.getBounds()), max }); }
 
   // ---- addresses
   address(t) {
@@ -69,7 +71,7 @@ export class Browser {
   fill(t, contents) {
     t.kind = 'page'; t.inner = null;
     t.view = new WebContentsView({ ...(contents ? { webContents: contents } : {}), webPreferences: { session: this.space(t.space), sandbox: true, contextIsolation: true, nodeIntegration: false, safeDialogs: true, plugins: true, spellcheck: true, backgroundThrottling: false, focusOnNavigation: false } });
-    t.view.setBackgroundColor('#ffffff'); t.wc = t.view.webContents; t.page = new Page(t.wc); t.page.moved = (x, y) => this.point(t, x, y);
+    t.view.setBackgroundColor('#ffffff'); t.wc = t.view.webContents; t.page = new Page(t.wc); t.page.moved = (x, y) => this.point(t, x, y); t.page.lend = work => t.page.frames.size && this.staged !== t ? this.peek(t, work) : work();
     this.wire(t);
   }
   /// The window was closed to the clock, so nothing of the person's should be left playing out of sight.
@@ -165,23 +167,25 @@ export class Browser {
 
   // ---- where everything sits
   busy(t) { return !!t && !!t.busy && Date.now() - t.busy < 6000; }
+  /// The size inside the window. Minimised it has none, so the last one counts and pages keep their shape.
+  whole() { if (!this.win.isMinimized() || !this.inside) this.inside = this.win.getContentBounds(); return this.inside; }
   frame() {   // the part of the window that shows the page
-    const { width, height } = this.win.getContentBounds(); if (this.full) return { x: 0, y: 0, width, height };
+    const { width, height } = this.whole(); if (this.full) return { x: 0, y: 0, width, height };
     const s = this.settings(); let y = SIZE.strip + SIZE.bar; if (s.show_bookmarks) y += SIZE.marks; if (this.find) y += SIZE.find; if (this.note) y += SIZE.note;
     return { x: 0, y, width: width - (this.panel ? SIZE.panel : 0), height: height - y };
   }
   layout() {
-    if (this.win.isDestroyed()) return; const f = this.frame(), v = this.win.contentView, a = this.now(), whole = this.win.getContentBounds(), order = [];
+    if (this.win.isDestroyed()) return; const f = this.frame(), v = this.win.contentView, a = this.now(), whole = this.whole(), order = [];
     const front = a?.view && !a.error;
     for (const t of this.tabs) {
-      if (!t.view) continue; const top = front && t === a, e = !this.full && this.allowed(t) ? EDGE : 0;
+      if (!t.view || this.staged === t) continue; const top = front && t === a, e = !this.full && this.allowed(t) ? EDGE : 0;
       // a page an AI works in stays drawn while the person uses another tab: underneath it, or beside the window when one of the app's own screens is showing
       const b = { x: (top || front ? f.x : whole.width + 10) + e, y: f.y + e, width: Math.max(50, f.width - 2 * e), height: Math.max(50, f.height - 2 * e) }, was = t.view.getBounds();
       if (['x', 'y', 'width', 'height'].some(k => was[k] !== b[k])) t.view.setBounds(b);
       const see = !!(top || t.page.on); if (t.seen !== see) { t.view.setVisible(see); t.seen = see; }
       if (!top) order.push(t.view);
     }
-    if (front) order.push(a.view); if (this.pointer) order.push(this.hand); if (this.dropOpen) order.push(this.drop); if (this.pop) order.push(this.over);
+    if (front && this.staged !== a) order.push(a.view); if (this.pointer) order.push(this.hand); if (this.dropOpen) order.push(this.drop); if (this.pop) order.push(this.over);
     if (this.pop) this.over.setBounds({ x: 0, y: 0, width: whole.width, height: whole.height });
     // only touch the pile when it has changed, because moving a view takes the typing cursor away from it
     const have = v.children; for (const c of have) if (!order.includes(c)) v.removeChildView(c);

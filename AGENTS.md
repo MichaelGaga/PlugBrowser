@@ -473,7 +473,7 @@ Each plugged-in AI has its own key, name and "tab used last". All AIs share the 
 | That tab is the person's own, shared with you for … only | `open_page` with `new_tab: true` |
 | The site isn't answering / There's no site at that address | Check the address, try once more, then say so |
 | The page isn't answering | `history_step` with `reload`, or open another |
-| The browser's window is minimised | Only pictures need the window. Everything else works |
+| The browser's window is minimised or closed to the clock | Nothing to do. Everything works, pictures too |
 | The person has been asked and hasn't answered yet | The same call again |
 | The person said no to that | Ask them what they want instead |
 | The person pressed Stop | Stop, and tell them where you got to |

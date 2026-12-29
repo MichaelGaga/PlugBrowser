@@ -21,7 +21,7 @@ export class Page {
     this.wc = wc; this.dbg = wc.debugger; this.on = false;
     this.refs = new Map(); this.byNode = new Map(); this.next = 1;
     this.frames = new Map();     // frame id -> session, for frames that live in another process
-    this.worlds = new Map(); this.dialog = null; this.moved = () => {};
+    this.worlds = new Map(); this.dialog = null; this.moved = () => {}; this.lend = work => work();   // browser.js puts the page where frames can be reached, when the window is minimised or closed to the clock
     this.heard = (_e, method, p, session) => this.hear(method, p, session);
     this.gone = () => { this.on = false; this.frames.clear(); this.worlds.clear(); };
   }
@@ -228,18 +228,18 @@ export class Page {
 
   // ---- hands
   async mouse(type, x, y, more = {}) { await this.cdp('Input.dispatchMouseEvent', { type, x, y, pointerType: 'mouse', ...more }); }
-  async click(x, y, { button = 'left', times = 1, held = 0 } = {}) {
+  async click(x, y, { button = 'left', times = 1, held = 0 } = {}) { return this.lend(async () => {
     this.moved(x, y); await this.mouse('mouseMoved', x, y);
     const bit = { left: 1, right: 2, middle: 4 }[button] || 1;
     for (let i = 1; i <= times; i++) {
       await this.free(this.mouse('mousePressed', x, y, { button, buttons: bit, clickCount: i, modifiers: held }));
       await this.free(this.mouse('mouseReleased', x, y, { button, buttons: 0, clickCount: i, modifiers: held }));
     }
-  }
+  }); }
   /// A page's own pop-up box holds up the click that opened it, so stop waiting once one shows.
   free(promise) { promise.catch(() => {}); return Promise.race([promise, (async () => { for (let i = 0; i < 60; i++) { await sleep(50); if (this.dialog) return; } })()]); }
-  async hover(x, y) { this.moved(x, y); await this.mouse('mouseMoved', x, y); }
-  async drag(a, b) {
+  async hover(x, y) { return this.lend(async () => { this.moved(x, y); await this.mouse('mouseMoved', x, y); }); }
+  async drag(a, b) { return this.lend(async () => {
     this.moved(a.x, a.y); await this.cdp('Input.setInterceptDrags', { enabled: true });
     let data = null; const got = (_e, m, p) => { if (m === 'Input.dragIntercepted') data = p.data; }; this.dbg.on('message', got);
     try {
@@ -248,8 +248,8 @@ export class Page {
       if (data) { this.moved(b.x, b.y); for (const type of ['dragEnter', 'dragOver', 'drop']) await this.cdp('Input.dispatchDragEvent', { type, x: b.x, y: b.y, data }); }
       await this.mouse('mouseReleased', b.x, b.y, { button: 'left', buttons: 0, clickCount: 1 });
     } finally { this.dbg.removeListener('message', got); await this.cdp('Input.setInterceptDrags', { enabled: false }).catch(() => {}); }
-  }
-  async wheel(x, y, dx, dy) { this.moved(x, y); await this.free(this.mouse('mouseWheel', x, y, { deltaX: dx, deltaY: dy })); await sleep(250); }
+  }); }
+  async wheel(x, y, dx, dy) { return this.lend(async () => { this.moved(x, y); await this.free(this.mouse('mouseWheel', x, y, { deltaX: dx, deltaY: dy })); await sleep(250); }); }
   async type(ref, text, { clear = true } = {}) {
     const t = this.at(ref), r = await this.run('ready', { clear, text }, t);
     if (r.no) throw new Trouble(r.no);
@@ -284,15 +284,22 @@ export class Page {
     if (!this.dialog) throw new Trouble('There is no pop-up box open on this page.');
     const d = this.dialog; await this.cdp('Page.handleJavaScriptDialog', { accept, ...(text !== undefined ? { promptText: String(text) } : {}) }, d.session); this.dialog = null;
   }
-  async picture({ full = false, ref = null } = {}) {
+  async picture({ full = false, ref = null, stage = null } = {}) {
     const m = await this.cdp('Page.getLayoutMetrics'), v = m.cssVisualViewport || m.cssLayoutViewport, all = m.cssContentSize;
     let clip = { x: v.pageX, y: v.pageY, width: v.clientWidth, height: v.clientHeight };
     if (full) clip = { x: 0, y: 0, width: all.width, height: Math.min(all.height, 12000) };
     if (ref) { const t = this.at(ref), s = await this.spot(ref), b = await this.run('box', {}, t); clip = { x: Math.max(0, v.pageX + s.x - b.width / 2 - 8), y: Math.max(0, v.pageY + s.y - b.height / 2 - 8), width: b.width + 16, height: b.height + 16 }; }
     const scale = Math.min(1, 1568 / Math.max(clip.width, full ? 1 : clip.height), full ? 8000 / clip.height : 1);
-    const take = most => this.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 80, clip: { ...clip, scale }, captureBeyondViewport: full || !!ref }, '', most, 'The picture didn\'t come, most likely because the browser\'s window is minimised. read_page still works.');
-    const r = await take(4000).catch(() => { this.wc.invalidate(); return take(10000); });   // a still page in the background now and then waits for something to draw, so have it drawn afresh
-    return { data: r.data, scale, width: Math.round(clip.width * scale), height: Math.round(clip.height * scale), cut: full && all.height > 12000 };
+    const done = data => ({ data, scale, width: Math.round(clip.width * scale), height: Math.round(clip.height * scale), cut: full && all.height > 12000 });
+    const fits = !full && clip.x >= v.pageX - 1 && clip.y >= v.pageY - 1 && clip.x + clip.width <= v.pageX + v.clientWidth + 1 && clip.y + clip.height <= v.pageY + v.clientHeight + 1;
+    if (stage || fits) {   // copying what is drawn is quick, and away from the real window it is the only way that works
+      const z = this.wc.getZoomFactor(); let from = v; if (!fits) { await stage.tall(Math.ceil(Math.min(all.height, 12000) * z)); const n = await this.cdp('Page.getLayoutMetrics'); from = n.cssVisualViewport || n.cssLayoutViewport; }
+      const p = await Promise.race([this.wc.capturePage({ x: Math.max(0, Math.round((clip.x - from.pageX) * z)), y: Math.max(0, Math.round((clip.y - from.pageY) * z)), width: Math.round(clip.width * z), height: Math.round(clip.height * z) }), sleep(5000)]).catch(() => null);
+      if (p && !p.isEmpty()) { const r = done(''); r.data = p.resize({ width: r.width, height: r.height, quality: 'best' }).toJPEG(80).toString('base64'); return r; }
+    }
+    const take = most => this.cdp('Page.captureScreenshot', { format: 'jpeg', quality: 80, clip: { ...clip, scale }, captureBeyondViewport: full || !!ref }, '', most, 'The picture didn\'t come. Try once more. read_page and everything else still work.');
+    const r = await take(full ? 4000 : 2000).catch(() => { this.wc.invalidate(); return take(10000); });   // a still page in the background now and then waits for something to draw, so have it drawn afresh
+    return done(r.data);
   }
   /// Waits for the page to stop loading and settle, but never for long.
   async settle(most = 8000) {

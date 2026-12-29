@@ -1,4 +1,4 @@
-# What the tests need from Windows itself:  desk.ps1 picture <file> | size <across> <down> | minimise | big | close | windows | tray click|menu|close
+# What the tests need from Windows itself:  desk.ps1 picture <file> | size <across> <down> | minimise | big | close | windows | front | tray click|menu|close
 param([string]$What, [string]$A, [string]$B)
 $ErrorActionPreference = "Stop"
 Add-Type @"
@@ -17,6 +17,9 @@ public static class Desk {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr w);
+  public static string Front() { var w = GetForegroundWindow(); var t = new StringBuilder(300); GetWindowText(w, t, 300); return w + " " + t; }
   public static IntPtr[] Mine() {
     var found = new List<IntPtr>();
     EnumWindows((w, x) => { var t = new StringBuilder(300); var c = new StringBuilder(200); GetWindowText(w, t, 300); GetClassName(w, c, 200);
@@ -42,5 +45,7 @@ switch ($What) {
     $host1 = [Desk]::FindWindow("Electron_NotifyIconHostWindow", $null); if ($host1 -eq [IntPtr]::Zero) { "no icon"; return }; $press = if ($A -eq "menu") { 0x204, 0x205 } else { 0x201, 0x202 }
     foreach ($m in $press) { foreach ($id in 1..6) { $null = [Desk]::PostMessage($host1, 0x8001, [IntPtr]$id, [IntPtr]$m) } }; "pressed"
   }
+  "front" { "$([Desk]::Front()) | $(@($all | Where-Object { [Desk]::IsIconic($_) }).Count) minimised" }
+  "restore" { foreach ($w in $all) { $null = [Desk]::ShowWindow($w, 9) } }
   "windows" { foreach ($w in $all) { $box = New-Object Desk+Box; $null = [Desk]::GetWindowRect($w, [ref]$box); "$($box.right - $box.left)x$($box.bottom - $box.top)" } }
 }

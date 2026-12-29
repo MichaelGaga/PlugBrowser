@@ -2,9 +2,10 @@
 
 Open it, press **Plug in an AI**, pick the AI app you use, then ask that AI to do something on the web.
 
-New in 1.8.0:
+New in 1.8.1:
 
-- **Let AIs do everything without asking me**: a red switch at the top of Settings, off until you turn it on. AIs can then pay, send, delete, type passwords and upload files by themselves.
-- While it is on, the side panel says so in red, with a button to go back to asking, and the AI button at the top turns red.
+- AIs can take pictures of pages while Plug Browser is minimised. It stays minimised, and nothing pops up.
+- While it is minimised or closed to the clock, AIs can also use parts of a page that come from another site, such as a chat or sign-in box.
+- Pictures come faster.
 
 Plug Browser updates itself: press **Update** at the top when a new version is out.
