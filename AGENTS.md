@@ -424,6 +424,10 @@ When it is on you have one more tool, `show_pictures`. It loads the tab you're i
 
 You can't switch light mode on or off. If it would help, tell the person where the switch is.
 
+## Tabs that close by themselves
+
+The person can switch on closing unused tabs, after a number of seconds they choose. Then a tab of yours that nobody has used for that long is closed, also when you haven't finished. A step that uses a closed tab says so and gives its address: `open_page` brings it back, and the page starts from scratch. So take what you need from a page while you're on it, and don't leave a half-filled form for later. A tab stays while a step is running in it, while `ask_person` waits, while it plays sound or downloads, and while the person is looking at it. You can't switch this on or off.
+
 ## Site memory
 
 What AIs learn about a site is kept on the PC for the next one: menus with addresses, kinds of page (`/item/*`), the buttons and boxes on them, what leads where, the site's search address, a cookie notice's button, and tips.
@@ -463,6 +467,7 @@ Each plugged-in AI has its own key, name and "tab used last". All AIs share the 
 | That opens a "choose file" window | `upload_file` with that ref |
 | The page put up a pop-up box | `answer_popup` |
 | You have no tab open yet / You have no tab 4 | `open_page`, or `list_tabs` |
+| Tab 4 closed by itself | `open_page` with the address it gives |
 | That tab is the person's own, shared with you for … only | `open_page` with `new_tab: true` |
 | The site isn't answering / There's no site at that address | Check the address, try once more, then say so |
 | The page isn't answering | `history_step` with `reload`, or open another |

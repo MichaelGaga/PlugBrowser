@@ -2,9 +2,9 @@
 
 Open it, press **Plug in an AI**, pick the AI app you use, then ask that AI to do something on the web.
 
-New in 1.6.0:
+New in 1.7.0:
 
-- **Hermes Agent** and **OpenCode** plug in with one press, under **Plug in an AI**. Hermes also gets a short how-to, so it knows when to use Plug Browser.
-- Plugging in leaves the notes and layout in an app's settings file as they were.
+- **Close unused tabs**: a new switch in Settings closes tabs nobody has used for the number of seconds you set. For tabs an AI opened, or for all tabs.
+- It leaves the tab you're looking at, and any with sound, a download, a question for you or something you typed.
 
 Plug Browser updates itself: press **Update** at the top when a new version is out.

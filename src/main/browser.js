@@ -13,7 +13,7 @@ const TWO = /^(com|co|net|org|gov|edu|ac|asn|id|or|ne|go|gob|nom|ltd|plc|sch)$/,
 export class Browser {
   constructor({ ui, settings, guard, changed, visit, say, dev }) {
     Object.assign(this, { ui, settings, guard, changed, visit, say, dev });
-    this.tabs = []; this.active = null; this.n = 0; this.closed = []; this.panel = true; this.find = null; this.note = null; this.full = false; this.pop = false; this.risky = new Set();
+    this.tabs = []; this.active = null; this.n = 0; this.closed = []; this.panel = true; this.find = null; this.note = null; this.full = false; this.pop = false; this.risky = new Set(); this.dropped = new Map();
     const w = load('window.json', { width: 1360, height: 860 });
     this.win = new BrowserWindow({ width: w.width, height: w.height, x: w.x, y: w.y, minWidth: 940, minHeight: 600, show: false, backgroundColor: '#ffffff', title: 'Plug Browser', icon: path.join(ui, 'icon.png'),
       titleBarStyle: 'hidden', titleBarOverlay: { color: '#e9edf2', symbolColor: '#17202b', height: SIZE.strip },
@@ -81,14 +81,31 @@ export class Browser {
   pictures(t) { if (!t?.wc) return; t.pictures = true; t.error = null; this.layout(); this.changed(); return t.wc.reload(); }
   /// The page goes and its memory with it; the tab stays, with its back and forward, and loads again when it is shown or an AI uses it.
   async sleep(t) {
-    if (!t.wc || t.nap || t.error || !/^https?:/.test(t.url)) return false; const wc = t.wc, busy = () => t.gone || t.wc !== wc || t.id === this.active || t.loading || this.busy(t) || t.fetching || wc.isCurrentlyAudible() || wc.isDevToolsOpened() || t.page.dialog; if (busy()) return false;
-    // never while something typed would be lost
-    const typed = await wc.executeJavaScriptInIsolatedWorld(991, [{ code: `[...document.querySelectorAll('input,textarea,select,[contenteditable]')].some(e=>e.isContentEditable?e.textContent.trim():e.tagName==='SELECT'?[...e.options].some(o=>o.selected!==o.defaultSelected)&&e.selectedIndex>0:/^(checkbox|radio)$/.test(e.type)?e.checked!==e.defaultChecked:e.type!=='hidden'&&e.value!==e.defaultValue)` }]).catch(() => true); if (typed || busy()) return false;
+    if (!t.wc || t.nap || t.error || !/^https?:/.test(t.url)) return false; const wc = t.wc, busy = () => t.gone || t.wc !== wc || t.id === this.active || t.loading || this.busy(t) || this.inUse(t); if (busy()) return false;
+    if (await this.typed(t) || busy()) return false;   // never while something typed would be lost
     const h = wc.navigationHistory; t.nap = { entries: h.getAllEntries(), index: h.getActiveIndex(), refs: t.page.next }; try { t.page.detach(); } catch {} this.win.contentView.removeChildView(t.view); t.view = t.wc = t.page = null; t.seen = undefined; wc.close(); this.changed(); return true;
   }
   /// Fills a sleeping tab again. go: false when a new address is about to be opened in it anyway.
   wake(t, go = true) { if (!t?.nap) return; const n = t.nap; t.nap = null; this.fill(t); t.quiet = true; this.layout(); this.changed(); t.page.next = n.refs || 1; if (go) return t.wc.navigationHistory.restore({ entries: n.entries, index: n.index }).catch(() => {}); }
   rest(after = 5 * 60000) { const now = Date.now(); for (const t of this.tabs) if (this.light(t) && t.kind === 'page' && now - Math.max(t.used || 0, t.busy || 0, t.made) > after) this.sleep(t); }
+  /// Something is going on in the tab that would be cut off: a download, a question, sound, a pop-up box.
+  inUse(t) { return !!t.fetching || this.guard.asks.some(q => q.tab === t.id) || !!t.wc && (t.wc.isCurrentlyAudible() || t.wc.isDevToolsOpened() || !!t.page.dialog); }
+  /// Is something typed or chosen in it that isn't sent yet? A page that can't answer counts as yes.
+  async typed(t) { const wc = t.wc; if (!wc || t.error) return false; if (wc.isLoadingMainFrame()) return true; return wc.executeJavaScriptInIsolatedWorld(991, [{ code: `[...document.querySelectorAll('input,textarea,select,[contenteditable]')].some(e=>e.isContentEditable?e.textContent.trim():e.tagName==='SELECT'?[...e.options].some(o=>o.selected!==o.defaultSelected)&&e.selectedIndex>0:/^(checkbox|radio)$/.test(e.type)?e.checked!==e.defaultChecked:e.type!=='hidden'&&e.value!==e.defaultValue)` }]).catch(() => true); }
+
+  // ---- closing tabs nobody has used for the seconds the person chose
+  /// An AI's tab in front only counts as looked at once the person has picked it, clicked, scrolled or typed in it: the browser may have put it there by itself.
+  due(t) {
+    const s = this.settings(), now = Date.now(), ai = t.space === 'ai' || !!t.owner; if (t.gone || !s.close_idle || !ai && s.close_which !== 'all') return false;
+    if (t.id === this.active && (!ai || t.picked && !this.away() && !this.win.isMinimized()) || this.guard.stopped || now - (t.busy || 0) < 2000 || this.inUse(t)) { t.kept = now; return false; }
+    return now - Math.max(t.used, t.busy || 0, t.kept || 0, this.idleFrom || 0) >= s.close_after * 1000;
+  }
+  idle() {
+    if (this.settings().close_idle) for (const t of [...this.tabs]) if (!t.leaving && this.due(t)) {
+      t.leaving = true; const ai = t.space === 'ai' || !!t.owner;   // what an AI left in a box is no loss, what the person typed is
+      (ai && !t.hands ? Promise.resolve(false) : this.typed(t)).then(typed => { t.leaving = false; if (typed) t.kept = Date.now(); else if (this.due(t)) { if (this.allowed(t)) { this.dropped.set(t.id, t.url); if (this.dropped.size > 300) this.dropped.delete(this.dropped.keys().next().value); } this.close(t.id); } });
+    }
+  }
   space(s) { return session.fromPartition(s === 'ai' ? 'persist:ai' : 'persist:me'); }
   wire(t) {
     const wc = t.wc, tell = () => this.changed();
@@ -106,7 +123,7 @@ export class Browser {
     wc.on('console-message', e => { if (e.level === 'debug') return; t.console.push({ level: e.level, text: String(e.message).slice(0, 600) }); if (t.console.length > 60) t.console.shift(); });
     wc.on('found-in-page', (_e, r) => { if (this.find && this.active === t.id) { this.find.at = r.activeMatchOrdinal; this.find.of = r.matches; tell(); } });
     wc.on('enter-html-full-screen', () => { this.full = true; this.layout(); tell(); }); wc.on('leave-html-full-screen', () => { this.full = false; this.layout(); tell(); });
-    wc.on('input-event', (_e, i) => { if (/^(mouseDown|rawKeyDown|keyDown|touchStart|gestureTap)$/.test(i.type)) t.touched = Date.now(); });
+    wc.on('input-event', (_e, i) => { if (/^(mouseDown|mouseWheel|touchStart)$/.test(i.type) && !this.busy(t)) t.picked = true; if (/^(mouseDown|rawKeyDown|keyDown|touchStart|gestureTap)$/.test(i.type)) t.touched = Date.now(); });
     wc.on('focus', () => this.hideDrop()); wc.on('context-menu', (_e, p) => this.menu(t, p));
     wc.on('destroyed', () => { if (!t.gone && t.wc === wc && !this.win.isDestroyed()) this.close(t.id); });
     wc.on('will-prevent-unload', e => { e.preventDefault(); });   // leave the page, as the person or the AI asked
@@ -129,7 +146,7 @@ export class Browser {
     return t.wc.loadURL(url).catch(() => {});   // what went wrong comes through did-fail-load
   }
   show(id) {
-    const t = this.get(id); if (!t) return; this.wake(t); const last = this.now(); if (last) last.used = Date.now(); if (this.find) this.stopFind(); this.full = false;
+    const t = this.get(id); if (!t) return; this.wake(t); const last = this.now(); if (last && last !== t) { last.used = Date.now(); last.picked = false; } if (this.find) this.stopFind(); this.full = false;
     this.active = id; t.used = Date.now(); if (this.note?.once !== id) this.note = this.note?.keep ? this.note : null; this.layout();
     if (t.kind === 'page' && !t.error) t.wc.focus(); else this.win.webContents.focus(); this.changed();
   }
