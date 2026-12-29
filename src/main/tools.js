@@ -53,7 +53,7 @@ export const tools = (o) => {   // o: { browser, guard, settings, downloads }
 
   /// Stops and asks the person when a step looks like money, a secret or something that can't be taken back.
   async function mayI(ai, tab, kind, sign, words) {
-    if (!o.settings()['ask_' + kind]) return;
+    if (o.settings().no_asking || !o.settings()['ask_' + kind]) return;
     const r = await guard.ask(ai, [ai.id, tab.id, sign].join('|'), { title: words, site: site(tab), tab: tab.id, yes: 'Allow this', no: "Don't" });
     if (r === 'no') throw new Trouble('The person said no to that. Don\'t try it another way. Ask them what they want instead.');
     if (r === 'wait') throw new Trouble('The person has been asked in Plug Browser and hasn\'t answered yet. Make the same call again to keep waiting.');

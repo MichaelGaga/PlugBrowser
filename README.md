@@ -37,7 +37,7 @@ Electron (which carries Chromium) with plain JavaScript screens, and small Go pr
 
 **Safety**: it listens on 127.0.0.1 only, with one key for each AI, and refuses web pages. AI tabs have their own cookies, and a shared tab is for that one site only. `run_script` is off unless switched on.
 
-**Questions to the person**: risk.js decides which steps ask first, from what inpage.js says about the thing being pressed: its words, whether it is a real link, what the box around it is about, and for a button with no words its classes, drawing and the text box beside it. tests/asks.mjs lists what must ask and what must not. The words are English.
+**Questions to the person**: risk.js decides which steps ask first, from what inpage.js says about the thing being pressed: its words, whether it is a real link, what the box around it is about, and for a button with no words its classes, drawing and the text box beside it. tests/asks.mjs lists what must ask and what must not. The words are English. `no_asking` in the settings switches every question off, and the side panel shows it in red for as long as it is on.
 
 **Closing to the clock**: with `tray` on, closing only hides the window, and sound and video in the person's tabs stop. Windows doesn't draw a hidden window, so for `take_picture` it is there see-through for a moment (`peek` in browser.js). A second start, a press on the icon or on its notification brings it up. `--quit`, updates and the icon's menu close it for real.
 
