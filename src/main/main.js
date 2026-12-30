@@ -11,6 +11,7 @@ import { Memory } from './memory.js';
 import { Connect, APPS } from './connect.js';
 import { Engine, useFs, dress } from './engine.js';
 import { Update } from './update.js';
+import { Desk } from './desk.js';
 import { runTrial } from './trial.js';
 
 const ofs = require('original-fs'); useFs(ofs);
@@ -35,7 +36,7 @@ else if (process.argv.includes('--unplug')) app.whenReady().then(async () => {  
 else app.whenReady().then(start).catch(note);
 
 function start() {
-  const settings = load('settings.json', { search: 'Google', home: '', show_bookmarks: true, reopen: true, save_history: true, tray: true, ai_sees: 'own', ask_pay: true, ask_send: true, ask_secret: true, ask_files: true, no_asking: false, notify: true, ai_notes: true, ai_scripts: false, follow: true, site_memory: true, light: 'off', close_idle: false, close_after: 60, close_which: 'ai', port: 47870, welcomed: false });
+  const settings = load('settings.json', { search: 'Google', home: '', show_bookmarks: true, reopen: true, save_history: true, tray: true, ai_sees: 'own', ask_pay: true, ask_send: true, ask_secret: true, ask_files: true, no_asking: false, notify: true, ai_notes: true, desktop: false, ai_scripts: false, follow: true, site_memory: true, light: 'off', close_idle: false, close_after: 60, close_which: 'ai', port: 47870, welcomed: false });
   const marks = load('bookmarks.json', { list: [] }), history = new Log('history.jsonl'); history.trim();
   let downloads = load('downloads.json', { list: [] }).list; downloads.forEach(d => { if (d.state === 'going') d.state = 'stopped'; }); const items = new Map();
   let browser, mcp = { port: 0 }, pops = [], timer = null, quitting = false;
@@ -83,13 +84,13 @@ function start() {
   }
   // ---- light mode leaves out what weighs most: pictures, video and sound, and web fonts
   const light = () => { for (const who of ['me', 'ai']) { const on = settings.light === 'all' || settings.light === 'ai' && who === 'ai'; browser.space(who).webRequest.onBeforeRequest(...(on ? [{ urls: ['http://*/*', 'https://*/*'], types: ['image', 'media', 'font'] }, (d, ok) => { const t = browser.tabs.find(x => x.wc?.id === d.webContentsId); ok({ cancel: !!t && !t.pictures }); }] : [null])); } };
-  light(); setInterval(() => browser.rest(), 30000); setInterval(() => { browser.idle(); browser.fade(); }, 1000);
+  light(); setInterval(() => browser.rest(), 30000); setInterval(() => { browser.idle(); browser.fade(); browser.barFade(); }, 1000);
   app.on('login', (e, wc, _d, info, ok) => { const t = browser.tabs.find(x => x.wc === wc); if (!t || t.space === 'ai') return; e.preventDefault(); popup({ title: `${info.host} wants a user name and password`, text: info.realm ? `It says: ${String(info.realm).slice(0, 120)}` : '', fields: [{ id: 'user', label: 'User name' }, { id: 'pass', label: 'Password', secret: true }], yes: 'Sign in', no: 'Cancel' }).then(a => a ? ok(a.user, a.pass) : ok()); });
 
   // ---- the AI side
   let words; const guide = () => words ||= nfs.readFileSync(path.join(__dirname, 'AGENTS.md'), 'utf8');
   const memory = new Memory({ base: u => browser.base(u), on: () => settings.site_memory }); memory.tidy();
-  let made = '', list; const tools = () => { const k = [settings.ai_scripts, settings.site_memory, settings.light, settings.ai_notes].join(); if (made !== k) { made = k; list = makeTools({ browser, guard, settings: setting, downloads: () => downloads, memory, guide }); } return list; };
+  let made = '', list; const tools = () => { const k = [settings.ai_scripts, settings.site_memory, settings.light, settings.ai_notes, settings.desktop].join(); if (made !== k) { made = k; list = makeTools({ browser, guard, settings: setting, downloads: () => downloads, memory, guide, desk }); } return list; };
   const locks = new Map(), went = id => { if (browser.dropped.has(id)) throw new Error(`Tab ${id} closed by itself, because nobody had used it for a while (the person has that switched on). open_page brings it back${browser.dropped.get(id) ? ': ' + browser.dropped.get(id) : '.'}`); };
   const run = async (who, tool, args, signal) => {
     const live = guard.live.get(who.id) || {}; guard.live.set(who.id, live); const ai = { id: who.id, name: who.name, live };
@@ -109,18 +110,18 @@ function start() {
       try {
         await before; still(); if (tab?.gone) went(tab.id);
         if (tab?.nap) await Promise.race([browser.wake(tab, !tool.how.opens), new Promise(r => setTimeout(r, 12000))]); still(); if (tab) { await tab.page.attach(); tab.busy = Date.now(); browser.layout(); }
-        live.doing = tool.how.says(args, ''); live.where = tab ? browser.siteOf(tab.url) : ''; live.working = true; changed();
+        live.doing = tool.how.says(args, ''); live.where = tab ? browser.siteOf(tab.url) : ''; live.desk = !!tool.how.desk; live.working = true; changed(); if (live.desk) browser.bar(ai.name, 'Looking at your apps');
         const beat = setInterval(() => { if (tab) tab.busy = Date.now(); }, 1000);
         try { out = await tool.work(args, ai, still, tab, w => { words = w; }); } finally { clearInterval(beat); }
-        if (!tool.how.quiet) guard.did(ai, tool.how.says(args, words), tab ? browser.siteOf(tab.url) : '', true, tab?.id);
+        if (!tool.how.quiet) guard.did(ai, tool.how.says(args, words), tab ? browser.siteOf(tab.url) : live.where || '', true, tab?.id);
         return out;
-      } catch (e) { if (!tool.how.quiet && !/hasn't answered yet/.test(e.message)) guard.did(ai, tool.how.says(args, words) + ' (didn\'t work)', tab ? browser.siteOf(tab.url) : '', false, tab?.id); throw e; }
-      finally { live.working = false; live.at = Date.now(); if (tab && !tab.gone) { tab.busy = Date.now(); setTimeout(changed, 6200); } free(); changed(); }
+      } catch (e) { if (!tool.how.quiet && !/hasn't answered yet/.test(e.message)) guard.did(ai, tool.how.says(args, words) + ' (didn\'t work)', tab ? browser.siteOf(tab.url) : live.where || '', false, tab?.id); throw e; }
+      finally { if (live.desk) browser.bar(ai.name, live.where ? `In ${live.where}` : 'Looking at your apps'); live.working = false; live.at = Date.now(); if (tab && !tab.gone) { tab.busy = Date.now(); setTimeout(changed, 6200); } free(); changed(); }
     });
   };
   guard.onAsk = q => {
     if (!browser.panel) { browser.panel = true; browser.layout(); } if (browser.win.isFocused()) return; if (!browser.away()) browser.win.flashFrame(true);
-    if (settings.notify) corner.tell(q.person ? `${q.name} needs you` : `${q.name} wants to ${q.title}`, `${q.person ? q.title.replace(/[.!?]*$/, '. ') : q.site ? `On ${q.site}. ` : ''}Click here to answer.`, { ask: q, go: () => { if (browser.get(q.tab)) actions.show(q.tab); } }); };
+    if (settings.notify) corner.tell(q.person ? `${q.name} needs you` : `${q.name} wants to ${q.title}`, `${q.person ? q.title.replace(/[.!?]*$/, '. ') : q.site ? `On ${q.site}. ` : q.app ? `In ${q.app}. ` : ''}Click here to answer.`, { ask: q, go: () => { if (browser.get(q.tab)) actions.show(q.tab); } }); };
   browser.win.on('focus', () => browser.win.flashFrame(false));
 
   // ---- closing the window leaves Plug Browser on by the clock, so AIs can go on using it
@@ -129,6 +130,8 @@ function start() {
 
   // where the helper the AI apps start is, and what it needs to find this browser
   const root = packed ? path.resolve(path.dirname(process.execPath), '..', '..') : null, helper = () => process.env.PLUG_HELPER || path.join(root || path.resolve(__dirname, '..'), win32 ? 'plug-mcp.exe' : 'plug-mcp');
+  const desk = new Desk({ file: process.env.PLUG_DESK || (win32 && root ? path.join(root, 'plug-desk.exe') : ''), on: () => settings.desktop, root, note });
+  guard.onStop = () => { browser.unsay(); browser.bar(); desk.forget(); }; app.on('quit', () => desk.end());
   const connect = new Connect({ guard, helper, changed });
   const tellHelper = () => writeWhole(inDir('socket.json'), JSON.stringify({ port: mcp.port, version: VERSION, launcher: root ? path.join(root, win32 ? 'Plug Browser.exe' : 'plug-browser') : '', info: mcp.info, how: HOW, tools: mcp.list(), keys: Object.fromEntries(guard.ais.map(a => [a.id, a.key])) }));
   const guardKeep = guard.keep.bind(guard); guard.keep = () => { guardKeep(); if (mcp.list) tellHelper(); };
@@ -145,12 +148,12 @@ function start() {
   // ---- what the app's own screens show
   const push = () => {
     if (browser.win.isDestroyed()) return; corner.draw(); const a = browser.now(), nav = a?.wc?.navigationHistory, now = Date.now();
-    const ais = guard.ais.map(x => { const l = guard.live.get(x.id) || {}; return { id: x.id, name: x.name, used: x.used || 0, doing: l.working ? l.doing : '', where: l.where || '', tab: browser.get(l.tab) ? l.tab : null, on: !!l.at && now - l.at < 10 * 60000, app: APPS.some(p => p.id === x.id) }; });
+    const ais = guard.ais.map(x => { const l = guard.live.get(x.id) || {}; return { id: x.id, name: x.name, used: x.used || 0, doing: l.working ? l.doing : '', where: l.where || '', desk: !!l.desk, tab: browser.get(l.tab) ? l.tab : null, on: !!l.at && now - l.at < 10 * 60000, app: APPS.some(p => p.id === x.id) }; });
     browser.win.webContents.send('say', 'state', {
       size: SIZE, version: VERSION, chrome: process.versions.chrome, test: /beta|alpha/.test(process.versions.electron) ? process.versions.electron : '', full: browser.full, panel: browser.panel, find: browser.find, note: browser.note, frame: browser.frame(), left: process.platform !== 'win32',
       tabs: browser.tabs.map(t => ({ id: t.id, title: t.title || (t.url ? browser.siteOf(t.url) : t.inner ? INNER[t.inner] : 'New tab'), icon: t.icon, loading: t.loading, inner: t.inner, ai: t.space === 'ai' || !!t.owner, shared: t.shared, busy: browser.busy(t), nap: !!t.nap })), active: browser.active,
       now: a && { id: a.id, kind: a.kind, inner: a.inner, url: a.inner || a.url === 'about:blank' ? '' : a.url, title: a.title, error: a.error, loading: a.loading, back: !!nav?.canGoBack(), forward: !!nav?.canGoForward(), zoom: a.wc ? Math.round(a.wc.getZoomFactor() * 100) : 100, ai: a.space === 'ai' || !!a.owner, seen: browser.allowed(a), shared: a.shared, bare: browser.light(a) && !a.pictures && a.kind === 'page', busy: browser.busy(a), marked: marks.list.some(m => m.url === a.url) },
-      marks: marks.list, settings, engines: Object.keys(ENGINES), stopped: guard.stopped, ais, asks: guard.asks.map(({ waits, sign, ...q }) => q), feed: guard.feed, downloads: downloads.slice(0, 200), sites: memory.count(), port: mcp.port, tray: corner.can, engine: engine.root ? engine.state : { off: true }, update: update.state, folder: settings.downloads || app.getPath('downloads'),
+      marks: marks.list, settings, engines: Object.keys(ENGINES), stopped: guard.stopped, ais, asks: guard.asks.map(({ waits, sign, ...q }) => q), feed: guard.feed, downloads: downloads.slice(0, 200), sites: memory.count(), port: mcp.port, tray: corner.can, desk: desk.can, engine: engine.root ? engine.state : { off: true }, update: update.state, folder: settings.downloads || app.getPath('downloads'),
     });
   };
 
@@ -171,8 +174,8 @@ function start() {
     find: () => browser.startFind(), findText: (t, back, again) => browser.doFind(t, back, again), findStop: () => { browser.stopFind(); browser.now()?.wc?.focus(); },
     panel: () => { browser.panel = !browser.panel; browser.layout(); changed(); }, noteStop: () => browser.hideNote(), noteDo: () => { const b = browser.note?.button; browser.note = null; browser.layout(); changed(); if (b?.url) browser.make({ url: b.url, space: b.space }); if (b?.inner) browser.inner(b.inner); if (b?.restart) actions.restart(); if (b?.update) actions.update(); },
     share: on => { const t = browser.now(); if (t) browser.share(t, on); }, saidSize: h => browser.saidSize(h), saidStop: () => { browser.unsay(); const t = browser.now(); if (t?.wc && !t.error) t.wc.focus(); }, notice: () => corner.notice && { title: corner.notice.title, body: corner.notice.body, pressed: !!corner.notice.pressed }, tryNotice: () => { corner.tell('This is what it looks like', 'You get one when an AI needs you. Click it to open Plug Browser.'); browser.tell('Sent. If it didn\'t show, open Windows Settings > System > Notifications, turn them on and switch off Do not disturb.'); },
-    stop: () => { browser.unsay(); guard.stop(); }, carryOn: () => guard.go(), answer: (id, ok) => guard.reply(id, ok), watch: id => actions.show(id),
-    set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; if (k === 'close_after') v = Math.min(86400, Math.max(5, Math.round(+v) || 60)); if (k.startsWith('close_')) browser.idleFrom = Date.now(); settings[k] = v; if (k === 'no_asking' && v) guard.asks.filter(q => !q.person).forEach(q => guard.reply(q.id, true)); if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'save_history') { done(); visit.last = null; } if (k === 'reopen') keepTabs(); if (k === 'light') { light(); for (const t of browser.tabs) t.pictures = false; } if (['ai_scripts', 'site_memory', 'light', 'ai_notes'].includes(k)) tellHelper(); },
+    stop: () => { guard.stop(); }, carryOn: () => guard.go(), answer: (id, ok) => guard.reply(id, ok), watch: id => actions.show(id),
+    set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; if (k === 'close_after') v = Math.min(86400, Math.max(5, Math.round(+v) || 60)); if (k.startsWith('close_')) browser.idleFrom = Date.now(); settings[k] = v; if (k === 'no_asking' && v) guard.asks.filter(q => !q.person).forEach(q => guard.reply(q.id, true)); if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'save_history') { done(); visit.last = null; } if (k === 'reopen') keepTabs(); if (k === 'desktop' && !v) { desk.forget(); desk.end(); browser.bar(); } if (k === 'light') { light(); for (const t of browser.tabs) t.pictures = false; } if (['ai_scripts', 'site_memory', 'light', 'ai_notes', 'desktop'].includes(k)) tellHelper(); },
     folder: async () => { const r = await dialog.showOpenDialog(browser.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.downloads || app.getPath('downloads') }); if (r.filePaths[0]) { settings.downloads = r.filePaths[0]; keep(); } },
     apps: () => connect.list(), plug: async id => { try { await connect.plug(id); return {}; } catch (e) { return { bad: e.message }; } }, unplug: id => connect.unplug(id),
     other: name => { name = String(name || '').trim().slice(0, 40) || 'My AI'; const id = 'own-' + Math.random().toString(36).slice(2, 8); guard.plug(id, name); return actions.link(id); },

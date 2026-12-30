@@ -41,6 +41,8 @@ Electron (which carries Chromium) with plain JavaScript screens, and small Go pr
 
 **Notifications and notes**: when an AI asks something and the person is in another program, `tell` in corner.js sends a Windows notification (the `notify` setting), and pressing it opens the window on the right tab. Windows shows it under the app's id, which the installer writes down with a name and a picture. `tell_person` shows an AI's words in a small view over the page (`sayFor` in browser.js, `ai_notes`).
 
+**Other apps**: `bridge/desk` is plug-desk.exe, which reads and works other programs through Windows' UI Automation. `desk.js` starts it when `desktop` is on, decides what is off limits, asks before each app and holds the tools. `bar` in browser.js shows the bar with Stop over the other apps. tests/fake-desk.mjs stands in for it on Linux.
+
 **Closing to the clock**: with `tray` on, closing only hides the window, and sound and video in the person's tabs stop. Windows doesn't draw a hidden or minimised window, so for `take_picture` the page goes for a moment to a see-through window of its own (`peek` in browser.js). A second start, a press on the icon or on its notification brings it up. `--quit`, updates and the icon's menu close it for real.
 
 **Light mode**: `light` in the settings is `off`, `ai` or `all`. main.js turns away pictures, video and fonts for those tabs, and browser.js puts tabs nobody has used for 5 minutes to sleep (`sleep`, `wake`), never one with something typed in it. `show_pictures` and the Show pictures button load one tab in full.

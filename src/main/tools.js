@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Trouble } from './page.js';
 import { kindOf } from './memory.js';
 import { pressing, entering, agreeing } from './risk.js';
+import { deskTools } from './desk.js';
 
 const PART = 24000, AFTER = 9000, ON = /^(on|true|yes|1|checked)$/i;
 const S = (description, more = {}) => ({ type: 'string', description, ...more }), N = (description, more = {}) => ({ type: 'number', description, ...more }), B = description => ({ type: 'boolean', description });
@@ -157,6 +158,7 @@ export const tools = (o) => {   // o: { browser, guard, settings, downloads }
       if (r === 'wait') throw new Trouble('They haven\'t answered yet. Make the same call again to keep waiting.');
       return r === 'yes' ? after(tab, 'They say it\'s done.', a, ai) : text('They said not now.');
     }),
+    ...(o.settings().desktop && o.desk?.can ? deskTools({ desk: o.desk, guard, settings: o.settings, T, S, N, B, text, WARN }) : []),
     ...(o.settings().ai_notes ? [T('tell_person', 'Write to the person', 'Shows the person a short note at the bottom of the browser window, such as what you are doing now, what you found, or what comes next. It goes away by itself, and a new note takes the place of the last. It doesn\'t wait for an answer: use ask_person when you need them.', { text: S('What to say, in a sentence or two of plain words. Up to 280 letters.') }, ['text'], { safe: true, says: a => 'Said: ' + String(a.text).slice(0, 280) }, async (a, ai) => {
       const t = a.text.trim(); if (!t) throw new Trouble('Say something.'); if (t.length > 280) throw new Trouble(`That is ${t.length} letters. Keep it to 280.`);
       return text(await browser.sayFor(ai.name, ai.id, t) ? 'Shown.' : 'Plug Browser isn\'t on their screen right now, so they\'ll only see this later, in the list of what you did. If you need them, use ask_person.');

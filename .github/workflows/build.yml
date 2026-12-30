@@ -36,7 +36,7 @@ jobs:
         run: |
           node build.mjs guide check; node build.mjs dev; (cd bridge && go vet ./... && go test ./...); mkdir -p pictures; export DISPLAY=:9 PICS="$PWD/pictures"
           Xvfb :9 -screen 0 1440x900x24 >/dev/null 2>&1 & sleep 2; DISPLAY=:9 openbox >/dev/null 2>&1 &
-          for t in names plugs engine update ai light memory hidden tray notes me; do echo "== $t"; node "tests/$t.mjs" || bad="$bad $t"; done; [ -z "$bad" ] || { echo "failed:$bad"; exit 1; }
+          for t in names plugs engine update ai light memory hidden tray notes apps me; do echo "== $t"; node "tests/$t.mjs" || bad="$bad $t"; done; [ -z "$bad" ] || { echo "failed:$bad"; exit 1; }
       - name: Make the installer, and an old one to update from
         run: |
           export GOWINRES="$(go env GOPATH)/bin/go-winres"
@@ -77,7 +77,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      matrix: { part: [ai, me, "memory hidden light", "tray plugs idle", asks, notes] }
+      matrix: { part: [ai, me, "memory hidden light", "tray plugs idle", asks, notes, apps] }
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
@@ -86,6 +86,13 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - uses: actions/download-artifact@v4
         with: { name: setup, path: setup }
+      - name: Get an app of the same maker to try desktop control on
+        if: matrix.part == 'apps'
+        continue-on-error: true
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download latest -R MichaelGaga/File-Box -p FileBox-Portable.exe -D filebox; "FILEBOX=$PWD\filebox\FileBox-Portable.exe" >> $env:GITHUB_ENV
       - name: Test the installed program
         shell: pwsh
         run: |

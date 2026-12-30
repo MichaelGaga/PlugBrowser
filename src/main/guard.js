@@ -23,7 +23,7 @@ export class Guard {
   seen(ai, extra = {}) { const l = this.live.get(ai.id) || {}; this.live.set(ai.id, { ...l, ...extra, at: Date.now() }); if (!ai.used || Date.now() - ai.used > 60000) { ai.used = Date.now(); this.keep(); } else this.changed(); }
 
   // ---- Stop
-  stop() { this.stopped = true; for (const s of [...this.stops]) s.stop(STOPPED); this.asks.slice().forEach(q => this.reply(q.id, false)); this.yes.clear(); this.changed(); }
+  stop() { this.stopped = true; this.onStop?.(); for (const s of [...this.stops]) s.stop(STOPPED); this.asks.slice().forEach(q => this.reply(q.id, false)); this.yes.clear(); this.changed(); }
   go() { this.stopped = false; this.changed(); }
   /// Runs a piece of work that Stop, unplugging or the AI hanging up can cut short.
   async within(ai, signal, work) {

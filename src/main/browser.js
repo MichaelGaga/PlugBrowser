@@ -1,5 +1,5 @@
 // The window and its tabs. Each web page is its own view, laid over the app's own screen (top bars and side panel).
-import { BrowserWindow, WebContentsView, session, Menu, clipboard, shell, app } from 'electron';
+import { BrowserWindow, WebContentsView, session, Menu, clipboard, shell, app, screen } from 'electron';
 import path from 'node:path';
 import { Page } from './page.js';
 import { load, save } from './store.js';
@@ -21,7 +21,7 @@ export class Browser {
     if (w.max) this.win.maximize();
     this.win.setMenuBarVisibility(false);
     this.win.loadFile(path.join(ui, 'index.html'));
-    this.mine = new Set(); const keepOut = wc => { this.mine.add(wc); wc.on('will-navigate', e => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); }; keepOut(this.win.webContents);
+    this.mine = new Set(); const keepOut = wc => { this.mine.add(wc); wc.on('will-navigate', e => e.preventDefault()); wc.setWindowOpenHandler(() => ({ action: 'deny' })); }; keepOut(this.win.webContents); this.keepOut = keepOut;
     const own = this.own = file => { const v = new WebContentsView({ webPreferences: { preload: path.join(ui, 'preload.cjs'), partition: 'ui', sandbox: true, contextIsolation: true } }); v.setBackgroundColor('#00000000'); v.webContents.loadFile(path.join(ui, file)); keepOut(v.webContents); return v; };
     this.over = own('over.html'); this.drop = own('drop.html'); this.hand = own('hand.html');
     this.win.once('ready-to-show', () => { if (!process.env.PLUG_HIDDEN) this.win.show(); });
@@ -198,10 +198,22 @@ export class Browser {
   }
   /// An AI's words to the person, in a small box at the bottom of the page. Says whether they can see it now.
   async sayFor(name, id, text) {
+    if (this.strip?.isVisible()) { this.bar(name, null, text); return true; }
     if (this.away() || this.win.isMinimized() || this.full) return false;
     if (!this.saidBox) { this.saidBox = this.own('said.html'); this.saidReady = new Promise(r => this.saidBox.webContents.once('did-finish-load', r)); }
     await this.saidReady; if (this.win.isDestroyed()) return false; this.said = { ai: id, at: Date.now(), read: 6000 + text.length * 60, high: this.said?.high || 0 }; this.saidBox.webContents.send('say', 'said', { name, text }); return true;
   }
+  /// While an AI works in the person's other apps, a small bar over them says so, with a Stop button. Called with nothing it goes away.
+  async bar(name, where, words) {
+    if (!name) { this.barAt = 0; this.strip?.hide(); return; } this.barAt = Date.now(); const b = this.barHas = { ...(this.barHas?.name === name ? this.barHas : {}), name, ...(where ? { where } : {}), ...(words ? { words, until: Date.now() + 6000 + words.length * 60 } : {}) }; if (b.until < Date.now()) b.words = '';
+    if (!this.strip) {
+      const s = this.strip = new BrowserWindow({ show: false, width: 520, height: 92, frame: false, transparent: true, resizable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, hasShadow: false, title: '', webPreferences: { preload: path.join(this.ui, 'preload.cjs'), partition: 'ui', sandbox: true, contextIsolation: true } });
+      this.keepOut(s.webContents); s.setAlwaysOnTop(true, 'pop-up-menu'); this.barReady = s.loadFile(path.join(this.ui, 'bar.html'));
+    }
+    await this.barReady; if (!this.barAt || this.strip.isDestroyed()) return; const w = screen.getPrimaryDisplay().workArea; if (!this.strip.isVisible()) { this.strip.setBounds({ x: Math.round(w.x + (w.width - 520) / 2), y: w.y + w.height - 100, width: 520, height: 92 }); this.strip.showInactive(); }
+    this.strip.webContents.send('say', 'bar', this.barHas);
+  }
+  barFade() { if (this.barAt && Date.now() - this.barAt > 10000 && !(this.barHas.until > Date.now()) && !this.guard.asks.some(q => !q.tab)) this.bar(); }
   saidSize(h) { if (!this.said) return; this.said.high = Math.min(400, Math.max(40, Math.ceil(+h) || 0)); this.layout(); }
   unsay() { if (!this.said) return; this.said = null; this.layout(); }
   /// The words stay while the AI works, long enough to read, and a minute at most.

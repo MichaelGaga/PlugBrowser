@@ -144,6 +144,7 @@ Section Uninstall
   Delete "$INSTDIR\Plug Browser.exe"
   Delete "$INSTDIR\Uninstall.exe"
   Delete "$INSTDIR\plug.png"
+  Delete "$INSTDIR\plug-desk.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${KEY}"
   DeleteRegKey HKCU "${NOTES}"

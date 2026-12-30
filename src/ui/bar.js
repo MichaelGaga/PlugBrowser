@@ -1,0 +1,2 @@
+// The bar over the person's other apps while an AI works in them: who, where, what it says, and Stop.
+plug.on((what, a) => { if (what !== 'bar') return; document.body.replaceChildren(h('div.saidbox', { role: 'status' }, h('i.mark', {}, icon('plug', 18)), h('div.grow', {}, h('b', {}, `${a.name} is using your PC`), h('p', {}, a.words || a.where)), h('button.stop', { id: 'barstop', onclick: () => plug.do('stop') }, 'Stop'))); });
