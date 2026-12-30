@@ -1,10 +1,11 @@
 // node build.mjs dev            -> build/app, to run with a plain Electron
+// node build.mjs mac ...        -> build/mac, the Mac app and its zip, made on a Mac (see installer/mac.mjs)
 // node build.mjs guide          -> writes the Tools part of AGENTS.md from the tools themselves (check: only says whether it is up to date)
 // node build.mjs setup        -> build/setup, the small parts the Windows installer carries (it fetches Electron itself)
 // node build.mjs win|linux ...  -> build/<os>, the whole program: launcher, helper and engine/<version>/   (needs Electron's zip: --zip=path)
 import esbuild from 'esbuild'; import fs from 'node:fs'; import path from 'node:path'; import { createRequire } from 'node:module'; import { createPackage } from '@electron/asar'; import { execFileSync } from 'node:child_process';
-import { dress, unzip, useFs } from './src/main/engine.js';
-const here = import.meta.dirname, out = p => path.join(here, 'build', p), pkg = JSON.parse(fs.readFileSync(path.join(here, 'package.json'))), arg = n => process.argv.find(a => a.startsWith(`--${n}=`))?.slice(n.length + 3), what = process.argv[2] || 'dev', version = arg('version') || pkg.version, engine = arg('engine') || pkg.engine; useFs(fs);
+import { dress, unzip, useFs } from './src/main/engine.js'; import { macApp, words } from './installer/mac.mjs';
+const here = import.meta.dirname, out = p => path.join(here, 'build', p), pkg = JSON.parse(fs.readFileSync(path.join(here, 'package.json'))), arg = n => process.argv.find(a => a.startsWith(`--${n}=`))?.slice(n.length + 3), what = process.argv[2] || 'dev', version = arg('version') || pkg.version, engine = arg('engine') || pkg.engine, macs = what === 'mac', text = f => { const t = fs.readFileSync(path.join(here, f), 'utf8'); return macs ? words(f, t) : t; }; useFs(fs);
 if (what === 'guide') {
   const { tools } = await import('./src/main/tools.js'), all = tools({ desk: { can: true }, browser: {}, guard: {}, settings: () => ({ site_memory: true, light: 'all', ai_scripts: true, ai_notes: true, desktop: true }) }), only = { show_pictures: 'light mode is on', tell_person: 'notes are on, as they usually are', ...Object.fromEntries(['list_windows', 'open_app', 'read_window', 'press_in_app', 'type_in_app', 'key_in_app', 'scroll_in_app', 'window_step'].map(k => [k, 'the person has let AIs use their other apps, on Windows'])), recall_site: 'site memory is on, as it usually is', remember_site: 'site memory is on, as it usually is', run_script: 'the person has allowed scripts in Settings' };
   const kind = p => p.enum ? p.enum.map(x => '`' + x + '`').join(', ') : p.type === 'array' ? (p.items.type === 'object' ? 'list of ' + Object.keys(p.items.properties).join(' and ') : 'list of words') : { string: 'words', number: 'number', boolean: 'true or false' }[p.type];
@@ -16,11 +17,12 @@ if (what === 'guide') {
   if (process.argv.includes('check')) { if (now !== was) { console.log('AGENTS.md is behind the tools. Run: node build.mjs guide'); process.exit(1); } console.log('AGENTS.md is up to date'); } else fs.writeFileSync(file, now); process.exit(0);
 }
 fs.rmSync(out('app'), { recursive: true, force: true }); fs.mkdirSync(out('app/ui'), { recursive: true });
-await esbuild.build({ entryPoints: [path.join(here, 'src/main/main.js')], bundle: true, platform: 'node', target: 'node24', format: 'cjs', external: ['electron', 'original-fs'], alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' }, outfile: out('app/main.js'), logLevel: 'warning', legalComments: 'none', nodePaths: [path.join(here, 'node_modules')] });
-for (const f of fs.readdirSync(path.join(here, 'src/ui'))) if (!f.endsWith('.svg') && f !== 'plug.ico') fs.copyFileSync(path.join(here, 'src/ui', f), out('app/ui/' + f));
+await esbuild.build({ entryPoints: [path.join(here, 'src/main/main.js')], bundle: true, platform: 'node', target: 'node24', format: 'cjs', external: ['electron', 'original-fs'], alias: { 'jsonc-parser': 'jsonc-parser/lib/esm/main.js' }, outfile: out('app/main.js'), logLevel: 'warning', legalComments: 'none', plugins: macs ? [{ name: 'words', setup: b => b.onLoad({ filter: /[\\/]src[\\/]main[\\/]\w+\.js$/ }, a => ({ contents: text(path.relative(here, a.path)), loader: 'js' })) }] : [], nodePaths: [path.join(here, 'node_modules')] });
+for (const f of fs.readdirSync(path.join(here, 'src/ui'))) if (!/\.(svg|icns)$|^plug\.ico$/.test(f) && (macs || !f.startsWith('tray'))) /\.(js|html)$/.test(f) ? fs.writeFileSync(out('app/ui/' + f), text('src/ui/' + f)) : fs.copyFileSync(path.join(here, 'src/ui', f), out('app/ui/' + f));
 fs.copyFileSync(path.join(path.dirname(createRequire(import.meta.url).resolve('@fontsource-variable/hanken-grotesk/package.json')), 'files/hanken-grotesk-latin-wght-normal.woff2'), out('app/ui/hanken.woff2'));
-fs.copyFileSync(path.join(here, 'AGENTS.md'), out('app/AGENTS.md')); fs.writeFileSync(out('app/package.json'), JSON.stringify({ name: pkg.name, productName: pkg.productName, version, main: 'main.js' }));
-if (what !== 'dev') {
+fs.writeFileSync(out('app/AGENTS.md'), text('AGENTS.md')); fs.writeFileSync(out('app/package.json'), JSON.stringify({ name: pkg.name, productName: pkg.productName, version, main: 'main.js' }));
+if (macs) { await createPackage(out('app'), out('app.asar')); await macApp({ here, out, asar: out('app.asar'), version, arm: arg('arm'), x64: arg('x64') }); }
+else if (what !== 'dev') {
   const win = what !== 'linux', root = out(what), dir = path.join(root, 'engine', engine); fs.rmSync(root, { recursive: true, force: true }); await createPackage(out('app'), out('app.asar'));
   if (what === 'setup') { fs.mkdirSync(root, { recursive: true }); fs.copyFileSync(out('app.asar'), path.join(root, 'app.asar')); fs.copyFileSync(path.join(here, 'src/ui/plug.ico'), path.join(root, 'plug.ico')); fs.copyFileSync(path.join(here, 'src/ui/icon.png'), path.join(root, 'plug.png')); } else {
   fs.mkdirSync(dir, { recursive: true }); unzip(arg('zip'), dir);

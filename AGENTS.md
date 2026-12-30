@@ -1,6 +1,6 @@
 # Plug Browser: guide for AI agents
 
-Plug Browser is a real Chromium browser on a person's Windows PC that you share with them. You drive it through MCP tools. They can watch every step, step in, and stop you.
+Plug Browser is a real Chromium browser on a person's Windows PC or Mac that you share with them. You drive it through MCP tools. They can watch every step, step in, and stop you.
 
 This guide is for any AI: a chat app, a coding agent, a local model or your own script. If you are already plugged in, `read_guide` gives you any part of it, so you don't need to load it all.
 

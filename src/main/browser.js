@@ -16,7 +16,7 @@ export class Browser {
     this.tabs = []; this.active = null; this.n = 0; this.closed = []; this.panel = true; this.find = null; this.note = null; this.full = false; this.pop = false; this.risky = new Set(); this.dropped = new Map();
     const w = load('window.json', { width: 1360, height: 860 });
     this.win = new BrowserWindow({ width: w.width, height: w.height, x: w.x, y: w.y, minWidth: 940, minHeight: 600, show: false, backgroundColor: '#ffffff', title: 'Plug Browser', icon: path.join(ui, 'icon.png'),
-      titleBarStyle: 'hidden', titleBarOverlay: { color: '#e9edf2', symbolColor: '#17202b', height: SIZE.strip },
+      titleBarStyle: 'hidden', ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 14 } } : { titleBarOverlay: { color: '#e9edf2', symbolColor: '#17202b', height: SIZE.strip } }),
       webPreferences: { preload: path.join(ui, 'preload.cjs'), partition: 'ui', sandbox: true, contextIsolation: true, spellcheck: false } });
     if (w.max) this.win.maximize();
     this.win.setMenuBarVisibility(false);

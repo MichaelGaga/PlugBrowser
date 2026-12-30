@@ -8,7 +8,7 @@ import YAML from 'yaml';
 import { writeWhole } from './store.js';
 
 const NAME = 'plug-browser';
-const env = process.env, home = () => env.PLUG_HOME || env.USERPROFILE || env.HOME, roaming = () => env.APPDATA || path.join(home(), 'AppData', 'Roaming'), local = () => env.LOCALAPPDATA || path.join(home(), 'AppData', 'Local');
+const env = process.env, home = () => env.PLUG_HOME || env.USERPROFILE || env.HOME, mac = process.platform === 'darwin', support = () => path.join(home(), 'Library', 'Application Support'), roaming = () => env.APPDATA || (mac ? support() : path.join(home(), 'AppData', 'Roaming')), local = () => env.LOCALAPPDATA || (mac ? support() : path.join(home(), 'AppData', 'Local'));
 const there = p => fs.existsSync(p);
 const under = (dir, want) => { try { return fs.readdirSync(dir).filter(n => want.test(n)).map(n => path.join(dir, n)); } catch { return []; } };
 
@@ -110,9 +110,10 @@ export class Connect {
     writeWhole(file, next);
   }
   cli(app, on) {   // Claude Code rewrites its own file while it runs, so its own command is the safe way in
-    const exe = [path.join(home(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude'), ...(env.PATH || '').split(path.delimiter).map(d => path.join(d, process.platform === 'win32' ? 'claude.exe' : 'claude'))].find(there);
+    const PATH = env.PATH + (mac && !env.PLUG_HOME ? ':/opt/homebrew/bin:/usr/local/bin' : '');   // an app opened from the Dock isn't told where these are
+    const exe = [path.join(home(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude'), ...(PATH || '').split(path.delimiter).map(d => path.join(d, process.platform === 'win32' ? 'claude.exe' : 'claude'))].find(there);
     if (!exe) return Promise.resolve(false);
-    const run = args => new Promise(r => execFile(exe, args, { timeout: 20000, windowsHide: true, env: { ...env, HOME: home() } }, e => r(!e)));
+    const run = args => new Promise(r => execFile(exe, args, { timeout: 20000, windowsHide: true, env: { ...env, PATH, HOME: home() } }, e => r(!e)));
     return run(['mcp', 'remove', '--scope', 'user', NAME]).then(gone => on ? run(['mcp', 'add', '--scope', 'user', NAME, '--', this.helper(), '--ai', app.id]) : gone);
   }
   async plug(id) {

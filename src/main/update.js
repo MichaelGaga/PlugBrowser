@@ -4,10 +4,10 @@ import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import nfs from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { newer } from './engine.js';
 
-const SETUP = 'Plug-Browser-Setup.exe', LATEST = 'https://api.github.com/repos/MichaelGaga/PlugBrowser/releases/tags/latest', FILES = 'https://github.com/MichaelGaga/PlugBrowser/releases/download/';
+const mac = process.platform === 'darwin', SETUP = mac ? 'Plug-Browser-Mac.zip' : 'Plug-Browser-Setup.exe', LATEST = 'https://api.github.com/repos/MichaelGaga/PlugBrowser/releases/tags/latest', FILES = 'https://github.com/MichaelGaga/PlugBrowser/releases/download/';
 /// The newest version on offer: its number is in the release's title, and GitHub gives the setup's size and fingerprint. Throws when any of that is missing.
 export function read(json, files = FILES) {
   const r = JSON.parse(json), version = String(r.name).match(/(?:^|\s)v?(\d+\.\d+\.\d+)(?=\s|$)/)?.[1], a = r.assets?.find(x => x.name === SETUP), sum = String(a?.digest).toLowerCase().match(/^sha256:([0-9a-f]{64})$/)?.[1];
@@ -16,7 +16,7 @@ export function read(json, files = FILES) {
 }
 export class Update {
   /// from: the tests' stand-in for GitHub, on this PC only.
-  constructor({ on, version, get, fetchTo, changed, from }) { const t = /^http:\/\/127\.0\.0\.1:\d+\//.exec(from || ''); Object.assign(this, { on: on || !!t, version, get, fetchTo, changed, latest: t ? from : LATEST, files: t ? t[0] : FILES }); this.state = { off: !this.on, say: '', version: '', part: 0 }; this.found = null; this.setup = null; }
+  constructor({ on, version, get, fetchTo, changed, swap, from }) { const t = /^http:\/\/127\.0\.0\.1:\d+\//.exec(from || ''); Object.assign(this, { on: on || !!t, version, get, fetchTo, changed, swap, latest: t ? from : LATEST, files: t ? t[0] : FILES }); this.state = { off: !this.on, say: '', version: '', part: 0 }; this.found = null; this.setup = null; }
   put(o) { Object.assign(this.state, o); this.changed(); }
   busy() { return ['looking', 'downloading', 'installing'].includes(this.state.say); }
   /// A quiet look only speaks up when there is a newer version.
@@ -30,10 +30,12 @@ export class Update {
     const n = this.found; if (!n || this.busy()) return; this.put({ say: 'downloading', part: 0 }); let dir;
     try {
       dir = nfs.mkdtempSync(path.join(os.tmpdir(), 'PlugBrowser-update-')); const file = path.join(dir, SETUP); let last = 0; await this.fetchTo(n.url, file, p => { if (p - last > 0.02) this.put({ part: last = p }); });
-      const b = nfs.readFileSync(file); if (b.length !== n.size || crypto.createHash('sha256').update(b).digest('hex') !== n.sum) throw new Error('damaged'); nfs.chmodSync(file, 0o700); this.setup = file; this.put({ say: 'installing', part: 1 }); setTimeout(done, 1200);
+      const b = nfs.readFileSync(file); if (b.length !== n.size || crypto.createHash('sha256').update(b).digest('hex') !== n.sum) throw new Error('damaged'); nfs.chmodSync(file, 0o700);
+      if (mac) { await new Promise((y, n) => execFile('/usr/bin/ditto', ['-x', '-k', file, path.join(dir, 'new')], e => e ? n(e) : y())); nfs.rmSync(file); this.fresh = path.join(dir, 'new', 'Plug Browser.app'); if (!nfs.existsSync(path.join(this.fresh, 'Contents', 'MacOS', 'Plug Browser'))) throw new Error('not an app'); }
+      this.setup = file; this.put({ say: 'installing', part: 1 }); setTimeout(done, 1200);
     } catch { if (dir) nfs.rmSync(dir, { recursive: true, force: true }); this.put({ say: 'failed' }); }
   }
-  run() { if (this.setup) spawn(this.setup, ['/S', '/UPDATE'], { detached: true, stdio: 'ignore', cwd: path.dirname(this.setup) }).on('error', () => {}).unref(); }
+  run() { if (this.fresh) return this.swap(this.fresh, path.dirname(this.setup)); if (this.setup) spawn(this.setup, ['/S', '/UPDATE'], { detached: true, stdio: 'ignore', cwd: path.dirname(this.setup) }).on('error', () => {}).unref(); }
   /// Clears away setups that earlier updates left behind.
   tidy() { for (const d of nfs.readdirSync(os.tmpdir())) if (/^PlugBrowser-update-/.test(d)) try { nfs.rmSync(path.join(os.tmpdir(), d), { recursive: true, force: true }); } catch {} }
 }

@@ -13,6 +13,7 @@ import { Engine, useFs, dress } from './engine.js';
 import { Update } from './update.js';
 import { Desk } from './desk.js';
 import { runTrial } from './trial.js';
+import { mac, bundle, settled, menu, swap } from './mac.js';
 
 const ofs = require('original-fs'); useFs(ofs);
 const VERSION = app.getVersion(), UI = path.join(__dirname, 'ui'), packed = app.isPackaged, win32 = process.platform === 'win32';
@@ -23,7 +24,7 @@ const data = trial ? path.join(path.dirname(trial), 'trial-data') : process.env.
 app.setPath('userData', data); setDir(data);
 app.userAgentFallback = app.userAgentFallback.replace(/ Electron\/\S+/, '').replace(/(\(KHTML, like Gecko\)) .*?(Chrome\/\d+)[\d.]*/, '$1 $2.0.0.0');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');   // a covered window keeps drawing, so an AI can work while the person does something else
-nativeTheme.themeSource = 'light'; Menu.setApplicationMenu(null);
+nativeTheme.themeSource = 'light'; if (!mac) Menu.setApplicationMenu(null);
 process.on('unhandledRejection', e => note(e)); process.on('uncaughtException', e => note(e));
 function note(e) { try { nfs.appendFileSync(inDir('problems.txt'), new Date().toISOString() + ' ' + (e?.stack || e) + '\n'); } catch {} if (process.env.PLUG_DATA) console.error(e); }
 
@@ -33,7 +34,7 @@ else if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) ap
 else if (process.argv.includes('--unplug')) app.whenReady().then(async () => {   // the uninstaller asks for this, so no AI app is left pointing at nothing
   const c = new Connect({ guard: new Guard(() => {}), helper: () => '', changed: () => {} }); for (const a of c.list()) if (a.on) await c.unplug(a.id).catch(() => {}); app.quit();
 });
-else app.whenReady().then(start).catch(note);
+else app.whenReady().then(async () => { if (!mac || await settled()) start(); }).catch(note);
 
 function start() {
   const settings = load('settings.json', { search: 'Google', home: '', show_bookmarks: true, reopen: true, save_history: true, tray: true, ai_sees: 'own', ask_pay: true, ask_send: true, ask_secret: true, ask_files: true, no_asking: false, notify: true, ai_notes: true, desktop: false, ai_scripts: false, follow: true, site_memory: true, light: 'off', close_idle: false, close_after: 60, close_which: 'ai', port: 47870, welcomed: false });
@@ -125,22 +126,22 @@ function start() {
   browser.win.on('focus', () => browser.win.flashFrame(false));
 
   // ---- closing the window leaves Plug Browser on by the clock, so AIs can go on using it
-  const corner = new Corner({ browser, on: () => settings.tray, guard, icon: win32 && packed ? path.join(process.resourcesPath, 'plug.ico') : path.join(UI, 'icon.png'), back: path.join(UI, 'icon.png'), quit: () => { leave(); app.quit(); } });
+  const corner = new Corner({ browser, on: () => settings.tray, guard, icon: mac ? path.join(UI, 'trayTemplate.png') : win32 && packed ? path.join(process.resourcesPath, 'plug.ico') : path.join(UI, 'icon.png'), back: path.join(UI, 'icon.png'), quit: () => { leave(); app.quit(); } });
   const away = () => { done(); keepTabs(); memory.flush(); flush(); browser.hush(); if (!settings.tray_told) { settings.tray_told = true; keep(); corner.tell('Plug Browser is still on', 'AIs can keep using it. To open it again, click its icon by the clock (it may be under the ^ arrow). Right-click the icon to close it.'); } };
 
   // where the helper the AI apps start is, and what it needs to find this browser
-  const root = packed ? path.resolve(path.dirname(process.execPath), '..', '..') : null, helper = () => process.env.PLUG_HELPER || path.join(root || path.resolve(__dirname, '..'), win32 ? 'plug-mcp.exe' : 'plug-mcp');
+  const root = !packed ? null : mac ? bundle() : path.resolve(path.dirname(process.execPath), '..', '..'), helper = () => process.env.PLUG_HELPER || (mac && root ? path.join(root, 'Contents', 'MacOS', 'plug-mcp') : path.join(root || path.resolve(__dirname, '..'), win32 ? 'plug-mcp.exe' : 'plug-mcp'));
   const desk = new Desk({ file: process.env.PLUG_DESK || (win32 && root ? path.join(root, 'plug-desk.exe') : ''), on: () => settings.desktop, root, note });
   guard.onStop = () => { browser.unsay(); browser.bar(); desk.forget(); }; app.on('quit', () => desk.end());
   const connect = new Connect({ guard, helper, changed });
-  const tellHelper = () => writeWhole(inDir('socket.json'), JSON.stringify({ port: mcp.port, version: VERSION, launcher: root ? path.join(root, win32 ? 'Plug Browser.exe' : 'plug-browser') : '', info: mcp.info, how: HOW, tools: mcp.list(), keys: Object.fromEntries(guard.ais.map(a => [a.id, a.key])) }));
+  const tellHelper = () => writeWhole(inDir('socket.json'), JSON.stringify({ port: mcp.port, version: VERSION, launcher: !root ? '' : mac ? root : path.join(root, win32 ? 'Plug Browser.exe' : 'plug-browser'), info: mcp.info, how: HOW, tools: mcp.list(), keys: Object.fromEntries(guard.ais.map(a => [a.id, a.key])) }));
   const guardKeep = guard.keep.bind(guard); guard.keep = () => { guardKeep(); if (mcp.list) tellHelper(); };
 
   const get = async url => { const r = await net.fetch(url); return { status: r.status, body: await r.text() }; };
   const fetchTo = async (url, file, progress) => { const r = await net.fetch(url); if (r.status !== 200) throw new Error('the download didn\'t start'); const size = +r.headers.get('content-length') || 0, f = ofs.createWriteStream(file); let got = 0; for await (const c of r.body) { got += c.length; if (!f.write(c)) await new Promise(y => f.once('drain', y)); if (size) progress(got / size); } await new Promise((y, n) => { f.end(y); f.on('error', n); }); if (size && got < size) throw new Error('the download stopped early'); };
   const engine = new Engine({ root: root && nfs.existsSync(path.join(root, 'engine')) ? root : null, have: process.versions.electron, version: VERSION, icon: path.join(process.resourcesPath, 'plug.ico'), get, fetchTo, changed, args: process.env.PLUG_ARGS ? process.env.PLUG_ARGS.split(' ') : [] });
   setTimeout(() => { try { engine.good(); } catch (e) { note(e); } }, 8000); setTimeout(() => engine.check(), 60000); setInterval(() => engine.check(), 6 * 3600000);
-  const update = new Update({ on: packed && win32 && !!engine.root, version: VERSION, get, fetchTo, changed: () => { changed(); const s = update.state; if (s.say === 'ready' && update.told !== s.version) { update.told = s.version; browser.tell(`Plug Browser ${s.version} is out. You have ${VERSION}.`, { label: 'Update now', update: true }, true); if (corner.hidden()) corner.tell(`Plug Browser ${s.version} is out`, 'Click here to open Plug Browser, then press Update.'); } }, from: process.env.PLUG_UPDATE_FROM });
+  const update = new Update({ on: packed && (mac || win32 && !!engine.root), version: VERSION, get, fetchTo, swap, changed: () => { changed(); const s = update.state; if (s.say === 'ready' && update.told !== s.version) { update.told = s.version; browser.tell(`Plug Browser ${s.version} is out. You have ${VERSION}.`, { label: 'Update now', update: true }, true); if (corner.hidden()) corner.tell(`Plug Browser ${s.version} is out`, 'Click here to open Plug Browser, then press Update.'); } }, from: process.env.PLUG_UPDATE_FROM });
   if (update.on) { update.tidy(); setTimeout(() => update.check(true), 5000); setInterval(() => update.check(true), 6 * 3600000); }
   if (settings.updating) { const v = settings.updating; delete settings.updating; save('settings.json', settings); setTimeout(() => browser.tell(v === VERSION ? `Plug Browser is now ${VERSION}.` : `The update to ${v} didn't finish, so you still have ${VERSION}. You can try it again in Settings.`, null, true), 1500); }
   app.on('quit', () => update.run()); app.on('before-quit', () => corner.hush());
@@ -173,7 +174,7 @@ function start() {
     zoom: n => browser.zoom(n), print: pageOnly(t => t.wc.print()), save: pageOnly(t => browser.savePage(t)), tools: pageOnly(t => t.wc.toggleDevTools()), full: () => browser.win.setFullScreen(!browser.win.isFullScreen()),
     find: () => browser.startFind(), findText: (t, back, again) => browser.doFind(t, back, again), findStop: () => { browser.stopFind(); browser.now()?.wc?.focus(); },
     panel: () => { browser.panel = !browser.panel; browser.layout(); changed(); }, noteStop: () => browser.hideNote(), noteDo: () => { const b = browser.note?.button; browser.note = null; browser.layout(); changed(); if (b?.url) browser.make({ url: b.url, space: b.space }); if (b?.inner) browser.inner(b.inner); if (b?.restart) actions.restart(); if (b?.update) actions.update(); },
-    share: on => { const t = browser.now(); if (t) browser.share(t, on); }, saidSize: h => browser.saidSize(h), saidStop: () => { browser.unsay(); const t = browser.now(); if (t?.wc && !t.error) t.wc.focus(); }, notice: () => corner.notice && { title: corner.notice.title, body: corner.notice.body, pressed: !!corner.notice.pressed }, tryNotice: () => { corner.tell('This is what it looks like', 'You get one when an AI needs you. Click it to open Plug Browser.'); browser.tell('Sent. If it didn\'t show, open Windows Settings > System > Notifications, turn them on and switch off Do not disturb.'); },
+    share: on => { const t = browser.now(); if (t) browser.share(t, on); }, saidSize: h => browser.saidSize(h), saidStop: () => { browser.unsay(); const t = browser.now(); if (t?.wc && !t.error) t.wc.focus(); }, notice: () => corner.notice && { title: corner.notice.title, body: corner.notice.body, pressed: !!corner.notice.pressed, shown: !!corner.notice.shown }, tryNotice: () => { corner.tell('This is what it looks like', 'You get one when an AI needs you. Click it to open Plug Browser.'); browser.tell('Sent. If it didn\'t show, open Windows Settings > System > Notifications, turn them on and switch off Do not disturb.'); },
     stop: () => { guard.stop(); }, carryOn: () => guard.go(), answer: (id, ok) => guard.reply(id, ok), watch: id => actions.show(id),
     set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; if (k === 'close_after') v = Math.min(86400, Math.max(5, Math.round(+v) || 60)); if (k.startsWith('close_')) browser.idleFrom = Date.now(); settings[k] = v; if (k === 'no_asking' && v) guard.asks.filter(q => !q.person).forEach(q => guard.reply(q.id, true)); if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'save_history') { done(); visit.last = null; } if (k === 'reopen') keepTabs(); if (k === 'desktop' && !v) { desk.forget(); desk.end(); browser.bar(); } if (k === 'light') { light(); for (const t of browser.tabs) t.pictures = false; } if (['ai_scripts', 'site_memory', 'light', 'ai_notes', 'desktop'].includes(k)) tellHelper(); },
     folder: async () => { const r = await dialog.showOpenDialog(browser.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.downloads || app.getPath('downloads') }); if (r.filePaths[0]) { settings.downloads = r.filePaths[0]; keep(); } },
@@ -191,7 +192,7 @@ function start() {
     fileOpen: id => { const d = downloads.find(x => x.id === id); if (d?.state === 'done') return shell.openPath(d.path); }, fileShow: id => { const d = downloads.find(x => x.id === id); if (d) shell.showItemInFolder(d.path); }, fileStop: id => items.get(id)?.cancel(), fileForget: id => { items.get(id)?.cancel(); downloads = downloads.filter(x => x.id !== id); save('downloads.json', { list: downloads }); changed(); },
     risk: () => { const t = browser.now(); if (!t?.error?.cert || t.space === 'ai') return; browser.risky.add(t.space + new URL(t.error.url).hostname); t.error = null; browser.layout(); t.wc.loadURL(t.url).catch(() => {}); },
     popDone: (id, a) => popDone(id, a), welcomed: () => { settings.welcomed = true; keep(); }, welcome: () => welcome(), look: () => engine.check(), lookUpdate: () => update.check(), update: () => { if (browser.note?.button?.update) browser.hideNote(); update.install(() => { settings.updating = update.found.version; save('settings.json', settings); leave(); app.quit(); }); },
-    restart: () => { leave(); const l = root && path.join(root, win32 ? 'Plug Browser.exe' : 'plug-browser'); if (l && nfs.existsSync(l)) app.relaunch({ execPath: l, args: [] }); else app.relaunch(); app.quit(); },
+    restart: () => { leave(); const l = root && !mac && path.join(root, win32 ? 'Plug Browser.exe' : 'plug-browser'); if (l && nfs.existsSync(l)) app.relaunch({ execPath: l, args: [] }); else app.relaunch(); app.quit(); },
   };
   const ours = wc => browser.mine.has(wc);
   ipcMain.handle('do', (e, what, ...a) => { if (!ours(e.sender) || e.senderFrame !== e.sender.mainFrame || !Object.hasOwn(actions, what)) throw new Error('no'); return actions[what](...a); });
@@ -200,11 +201,12 @@ function start() {
   const KEYS = { 'c+t': () => actions.tab(), 'c+w': () => actions.close(), 'c+f4': () => actions.close(), 'c+s+t': () => browser.reopen(), 'c+l': () => { browser.win.webContents.focus(); browser.say('address'); }, 'a+d': () => { browser.win.webContents.focus(); browser.say('address'); }, 'c+r': () => actions.reload(), f5: () => actions.reload(), 'c+s+r': () => actions.hard(), 'c+f5': () => actions.hard(), 'c+f': () => browser.startFind(), 'c+tab': () => actions.step(1), 'c+s+tab': () => actions.step(-1), 'c+pagedown': () => actions.step(1), 'c+pageup': () => actions.step(-1),
     'a+arrowleft': () => actions.back(), 'a+arrowright': () => actions.forward(), 'a+home': () => actions.home(), 'c+d': () => actions.mark(), 'c+h': () => browser.inner('history'), 'c+j': () => browser.inner('downloads'), 'c+p': () => actions.print(), 'c+s': () => actions.save(), 'c+=': () => browser.zoom(1), 'c++': () => browser.zoom(1), 'c+s++': () => browser.zoom(1), 'c+-': () => browser.zoom(-1), 'c+0': () => browser.zoom(0), f11: () => actions.full(), f12: () => actions.tools(), 'c+s+i': () => actions.tools(), 'c+s+x': () => { guard.stopped ? guard.go() : guard.stop(); }, 'c+n': () => actions.tab() };
   for (let i = 1; i <= 9; i++) KEYS['c+' + i] = () => actions.nth(i);
+  if (mac) { for (const k of ['c+h', 'c+j']) delete KEYS[k]; for (const k of Object.keys(KEYS)) if (k.startsWith('a+') || /^f\d/.test(k)) delete KEYS[k]; Object.assign(KEYS, { 'c+[': () => actions.back(), 'c+]': () => actions.forward(), 'c+s+{': () => actions.step(-1), 'c+s+[': () => actions.step(-1), 'c+s+}': () => actions.step(1), 'c+s+]': () => actions.step(1), 'c+y': () => browser.inner('history'), 'c+s+j': () => browser.inner('downloads') }); menu(actions); }   // the keys Mac browsers use. Control and Option keep doing what they do in Mac text boxes
   const hear = (wc, t) => wc.on('before-input-event', (e, i) => {
     if (i.type !== 'keyDown') return; if (i.key === 'Escape' && (browser.find || browser.dropOpen) && !browser.pop) { browser.hideDrop(); if (browser.find) actions.findStop(); return; }
     if (t?.page?.on && Date.now() - (t.aiKey || 0) < 400) return;   // the AI's own key presses stay in the page
     if (t) t.hands = t.picked = true; else if (browser.now()) browser.now().picked = true;
-    const k = [(i.control || i.meta) && 'c', i.alt && 'a', i.shift && 's', i.key.toLowerCase()].filter(Boolean).join('+'); if (Object.hasOwn(KEYS, k) && !browser.pop) { e.preventDefault(); KEYS[k](); }
+    const k = [(mac ? i.meta || i.control && i.key === 'Tab' : i.control || i.meta) && 'c', i.alt && 'a', i.shift && 's', i.key.toLowerCase()].filter(Boolean).join('+'); if (Object.hasOwn(KEYS, k) && !browser.pop) { e.preventDefault(); KEYS[k](); }
   });
   hear(browser.win.webContents); const fill = browser.fill.bind(browser); browser.fill = (t, c) => { fill(t, c); hear(t.wc, t); const p = t.page.press.bind(t.page); t.page.press = k => { t.aiKey = Date.now(); return p(k); }; };
 
@@ -216,8 +218,8 @@ function start() {
   for (const u of asked(process.argv)) browser.make({ url: u }); if (!browser.tabs.length) browser.make({ inner: 'start' });
   setInterval(() => { if (!quitting) keepTabs(); }, 20000);
   let screens = 0; const up = () => { if (++screens === 2) { push(); try { engine.up(); } catch (e) { note(e); } if (!settings.welcomed) welcome(); } }; browser.win.webContents.once('did-finish-load', up); browser.over.webContents.once('did-finish-load', up);
-  browser.win.on('close', e => { if (!quitting && corner.icon) { e.preventDefault(); if (browser.win.isFullScreen()) browser.win.setFullScreen(false); browser.win.hide(); return away(); } if (!quitting) { quitting = true; keepTabs(); } done(); memory.flush(); flush(); try { writeWhole(inDir('socket.json'), JSON.stringify({ ...JSON.parse(nfs.readFileSync(inDir('socket.json'), 'utf8')), port: 0 })); } catch {} }); browser.win.on('closed', () => app.quit());
-  app.on('before-quit', () => { if (!quitting) leave(); }); browser.win.on('session-end', () => leave());
+  browser.win.on('close', e => { if (!quitting && corner.icon) { e.preventDefault(); const hide = () => browser.win.hide(); if (!browser.win.isFullScreen()) hide(); else { if (mac) browser.win.once('leave-full-screen', () => setTimeout(hide, 100)); browser.win.setFullScreen(false); if (!mac) hide(); } return away(); } if (!quitting) { quitting = true; keepTabs(); } done(); memory.flush(); flush(); try { writeWhole(inDir('socket.json'), JSON.stringify({ ...JSON.parse(nfs.readFileSync(inDir('socket.json'), 'utf8')), port: 0 })); } catch {} }); browser.win.on('closed', () => app.quit());
+  app.on('before-quit', () => { if (!quitting) leave(); }); app.on('activate', () => browser.open()); browser.win.on('session-end', () => leave());
   if (win32 && root) browser.win.setAppDetails({ appId: 'MikesModdingWorkshop.PlugBrowser', appIconPath: path.join(root, 'Plug Browser.exe'), appIconIndex: 0, relaunchCommand: `"${path.join(root, 'Plug Browser.exe')}"`, relaunchDisplayName: 'Plug Browser' });
 
   startMcp({ guard, tools, run, version: VERSION, port: settings.port, log: note }).then(m => { mcp = m; tellHelper(); if (!m.port) browser.tell('AIs can\'t plug in right now, because Windows wouldn\'t give Plug Browser a place to listen. Restarting the PC usually fixes that.', null, true); changed(); });

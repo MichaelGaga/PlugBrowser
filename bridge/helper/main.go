@@ -229,6 +229,19 @@ func open(launcher string) error {
 	if runtime.GOOS == "windows" {
 		// Explorer starts it, so the browser belongs to the desktop and not to the AI app: it stays when that app closes and keeps its own files
 		c = exec.Command("explorer.exe", launcher)
+	} else if strings.HasSuffix(launcher, ".app") {
+		// the same on a Mac. What the tests set goes along, since an app opened this way starts fresh
+		var a []string
+		for _, k := range []string{"PLUG_DATA", "PLUG_ARGS"} {
+			if v := os.Getenv(k); v != "" {
+				a = append(a, "--env", k+"="+v)
+			}
+		}
+		a = append(a, launcher)
+		if v := os.Getenv("PLUG_ARGS"); v != "" {
+			a = append(append(a, "--args"), strings.Fields(v)...)
+		}
+		c = exec.Command("/usr/bin/open", a...)
 	} else {
 		c = exec.Command(launcher)
 	}

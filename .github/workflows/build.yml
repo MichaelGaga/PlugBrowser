@@ -3,6 +3,10 @@ name: Build, test and release
 on:
   push:
   workflow_dispatch:
+    inputs:
+      only:
+        description: "mac: leaves the Windows and Linux parts out"
+        default: ""
 
 permissions:
   contents: read
@@ -13,6 +17,7 @@ concurrency:
 
 jobs:
   build:
+    if: inputs.only != 'mac'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -105,8 +110,65 @@ jobs:
         if: always()
         with: { name: "whole-pictures-${{ strategy.job-index }}", path: pictures, if-no-files-found: ignore }
 
+  # The Mac app, for Intel and Apple silicon in one, and an old one to update from.
+  mac-build:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-go@v5
+        with: { go-version: stable, cache: false }
+      - name: Make the app
+        run: |
+          npm ci --no-audit --no-fund
+          e="$(node -p 'require("./package.json").engine')"; at="https://github.com/electron/electron/releases/download/v$e"; cd "$RUNNER_TEMP"; curl -fsSL --retry 3 -o sums "$at/SHASUMS256.txt"
+          for a in arm64 x64; do f="electron-v$e-darwin-$a.zip"; curl -fsSL --retry 3 -o "$f" "$at/$f"; grep "\*$f\$" sums | shasum -a 256 -c -; done; cd - >/dev/null
+          for v in 0.0.1 "$(node -p 'require("./package.json").version')"; do
+            node build.mjs mac "--version=$v" "--arm=$RUNNER_TEMP/electron-v$e-darwin-arm64.zip" "--x64=$RUNNER_TEMP/electron-v$e-darwin-x64.zip"; mkdir -p "hand/$v"; mv build/mac/Plug-Browser-Mac.zip "hand/$v/"; done
+          mv hand/0.0.1 hand/old; mv hand/[1-9]*/Plug-Browser-Mac.zip hand/; ls -lR hand
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: hand, compression-level: 0 }
+
+  # On a real Mac: first opened, used, updated. And every button and tool, on the app itself.
+  mac:
+    needs: mac-build
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    strategy: &parts
+      fail-fast: false
+      matrix:
+        part: [whole, "tray ai memory me", "notes hidden light idle asks"]
+    steps: &mac
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with: { name: mac, path: mac }
+      - name: Test the app
+        run: |
+          mkdir -p pictures; export PICS="$PWD/pictures" bad=
+          if [ "${{ matrix.part }}" = whole ]; then node tests/mac.mjs --old=mac/old/Plug-Browser-Mac.zip --new=mac/Plug-Browser-Mac.zip; exit; fi
+          ditto -x -k mac/Plug-Browser-Mac.zip /Applications; export APP="/Applications/Plug Browser.app/Contents/MacOS/Plug Browser"
+          for t in ${{ matrix.part }}; do echo "== $t"; node "tests/$t.mjs" || bad="$bad $t"; done; [ -z "$bad" ] || { echo "failed:$bad"; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "mac-pictures-${{ runner.arch }}-${{ strategy.job-index }}", path: pictures, if-no-files-found: ignore }
+
+  # The same on Apple silicon. A release doesn't wait for it, because GitHub often has none of those free: look at it by hand.
+  mac-arm:
+    needs: mac-build
+    runs-on: macos-latest
+    timeout-minutes: 25
+    strategy: *parts
+    steps: *mac
+
   release:
-    needs: [windows, whole]
+    needs: [windows, whole, mac]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -119,6 +181,8 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/download-artifact@v4
         with: { name: setup, path: setup }
+      - uses: actions/download-artifact@v4
+        with: { name: mac, path: mac }
       - name: Put a new version on Latest
         id: publish
         env:
@@ -129,9 +193,9 @@ jobs:
           now="$(gh release view latest --json name --jq .name 2>/dev/null || true)"
           case "$now" in "Plug Browser $ver "*) echo "Plug Browser $ver is already out. Change the version in package.json to release."; exit 0;; esac
           if [ -z "$now" ]; then
-            gh release create latest setup/Plug-Browser-Setup.exe --target "$GITHUB_SHA" --title "$title" --notes-file release-notes.md
-          else # the file first and the title last, so no copy is ever offered a version that is not there yet
-            gh release upload latest setup/Plug-Browser-Setup.exe --clobber
+            gh release create latest setup/Plug-Browser-Setup.exe mac/Plug-Browser-Mac.zip --target "$GITHUB_SHA" --title "$title" --notes-file release-notes.md
+          else # the files first and the title last, so no copy is ever offered a version that is not there yet
+            gh release upload latest setup/Plug-Browser-Setup.exe mac/Plug-Browser-Mac.zip --clobber
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/latest" -f sha="$GITHUB_SHA" -F force=true >/dev/null
             gh release edit latest --title "$title" --notes-file release-notes.md
           fi
@@ -139,7 +203,7 @@ jobs:
 
   # Only when it is run by hand: puts the pictures of the screens on a branch, to look at them without signing in.
   pictures:
-    needs: [windows, whole]
+    needs: [windows, whole, mac, mac-arm]
     if: always() && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -175,3 +239,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: live-pictures, path: pictures, if-no-files-found: ignore }
+
+  # The same on a Mac.
+  live-update-mac:
+    needs: release
+    if: needs.release.outputs.released == 'yes'
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with: { name: mac, path: mac }
+      - name: Update an old copy from GitHub
+        run: |
+          mkdir -p pictures; export PICS="$PWD/pictures"
+          node tests/mac.mjs --old=mac/old/Plug-Browser-Mac.zip --live
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: live-pictures-mac, path: pictures, if-no-files-found: ignore }
