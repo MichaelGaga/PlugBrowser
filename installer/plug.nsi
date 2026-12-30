@@ -137,7 +137,15 @@ Section Uninstall
   ExecWait '"$4" --unplug'
   Delete "$DESKTOP\Plug Browser.lnk"
   Delete "$SMPROGRAMS\Plug Browser.lnk"
+  StrCpy $1 0   ; Chromium's helpers can hold a file for a few seconds after the window has closed
+  clear:
   RMDir /r "$INSTDIR\engine"
+  IfFileExists "$INSTDIR\engine\*.*" 0 cleared
+  IntOp $1 $1 + 1
+  IntCmp $1 20 cleared 0 cleared
+  Sleep 500
+  Goto clear
+  cleared:
   Delete "$INSTDIR\plug-mcp.old"
   Rename "$INSTDIR\plug-mcp.exe" "$INSTDIR\plug-mcp.old"
   Delete /REBOOTOK "$INSTDIR\plug-mcp.old"
