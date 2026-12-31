@@ -4,10 +4,9 @@
 
 Open it, press **Plug in an AI**, pick the AI app you use, then ask that AI to do something on the web.
 
-New in 1.11.0:
+New in 1.12.0:
 
-- **Plug Browser for the Mac**: the same browser, with the same one-press plugs for AI apps, the questions before anything risky, Stop, site memory and light mode. It uses the Mac's own shortcuts, menus and notifications, and updates itself.
-- Letting AIs work in your other apps is still for Windows only.
-- On Windows, uninstalling while Plug Browser is open no longer leaves a folder behind.
+- **OpenClaw plugs in with one press**, on Windows and Mac. Everything already in its settings stays, and a running OpenClaw picks Plug Browser up without a restart.
+- On Windows it also finds an OpenClaw in your own WSL (Linux), as long as it's running. The ones that OpenClaw's Windows app sets up are closed off from the PC: one from the Store needs a link from **Any other AI**, and one in a Linux of its own can't use Plug Browser.
 
 Plug Browser updates itself: press **Update** at the top when a new version is out.

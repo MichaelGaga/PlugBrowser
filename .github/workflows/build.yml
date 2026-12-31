@@ -167,6 +167,50 @@ jobs:
     strategy: *parts
     steps: *mac
 
+  # Only when it is run by hand: the real OpenClaw, on Windows, in WSL and on a Mac. It is big, and it changes often.
+  openclaw:
+    needs: [build, mac-build]
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix: { on: [windows-2025, macos-15-intel] }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with: { path: got, pattern: "[sm]*[pc]" }
+      - name: Get OpenClaw
+        shell: bash
+        run: mkdir -p "$RUNNER_TEMP/claw" pictures && cd "$RUNNER_TEMP/claw" && npm init -y >/dev/null && npm i openclaw --no-audit --no-fund
+      - name: Get a Linux with OpenClaw in it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env: { WSL_UTF8: 1 }
+        run: |
+          wsl --install Ubuntu-24.04 --no-launch --web-download; wsl -l -v
+          'set -e; export DEBIAN_FRONTEND=noninteractive; cd /root; v=$(curl -fsSL https://nodejs.org/dist/index.json | grep -o "\"v24[^\"]*" | head -1 | tr -d "\""); curl -fsSL "https://nodejs.org/dist/$v/node-$v-linux-x64.tar.gz" | tar xz -C /usr/local --strip-components=1; npm i -g openclaw --no-audit --no-fund; openclaw --version; cat /etc/wsl.conf; true #' | wsl -d Ubuntu-24.04 -u root -e bash -l
+      - name: Try it on Windows and in WSL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PICS = "$PWD\pictures"; try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { }
+          $p = Start-Process "$PWD\got\setup\Plug-Browser-Setup.exe" -ArgumentList "/S" -PassThru -Wait; if ($p.ExitCode) { throw "setup said $($p.ExitCode)" }
+          $r = "$env:LOCALAPPDATA\Programs\Plug Browser\engine"; $env:APP = "$r\$((Get-Content "$r\current" -Raw).Trim())\Plug Browser.exe"
+          node tests/claw.mjs "$env:RUNNER_TEMP\claw\node_modules\openclaw\openclaw.mjs" Ubuntu-24.04
+      - name: Try it on a Mac
+        if: runner.os == 'macOS'
+        run: |
+          export PICS="$PWD/pictures"; ditto -x -k got/mac/Plug-Browser-Mac.zip /Applications; export APP="/Applications/Plug Browser.app/Contents/MacOS/Plug Browser"
+          node tests/claw.mjs "$RUNNER_TEMP/claw/node_modules/openclaw/openclaw.mjs"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "claw-pictures-${{ runner.os }}", path: pictures, if-no-files-found: ignore }
+
   release:
     needs: [windows, whole, mac]
     if: github.ref == 'refs/heads/main'
@@ -203,7 +247,7 @@ jobs:
 
   # Only when it is run by hand: puts the pictures of the screens on a branch, to look at them without signing in.
   pictures:
-    needs: [windows, whole, mac, mac-arm]
+    needs: [windows, whole, mac, mac-arm, openclaw]
     if: always() && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5

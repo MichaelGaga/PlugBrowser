@@ -7,7 +7,7 @@ export const setDir = d => { dir = d; fs.mkdirSync(d, { recursive: true }); };
 export const inDir = name => path.join(dir, name);
 const waiting = new Map();
 export function load(name, other) { try { return { ...other, ...JSON.parse(fs.readFileSync(inDir(name), 'utf8')) }; } catch { return structuredClone(other); } }
-export function writeWhole(file, text) { fs.mkdirSync(path.dirname(file), { recursive: true }); const t = file + '.new'; fs.writeFileSync(t, text); fs.renameSync(t, file); }
+export function writeWhole(file, text, mode) { fs.mkdirSync(path.dirname(file), { recursive: true }); const t = file + '.new'; fs.writeFileSync(t, text, mode && { mode }); if (mode) fs.chmodSync(t, mode); fs.renameSync(t, file); }
 export function save(name, value, now = false) {
   waiting.set(name, value);
   if (now) return flush();

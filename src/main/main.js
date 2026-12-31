@@ -32,7 +32,7 @@ if (process.argv.includes('--dress')) dress(path.dirname(process.execPath), { ve
 else if (trial) app.whenReady().then(() => runTrial(trial));
 else if (!app.requestSingleInstanceLock() || process.argv.includes('--quit')) app.quit();   // with --quit the copy that is open closes itself too
 else if (process.argv.includes('--unplug')) app.whenReady().then(async () => {   // the uninstaller asks for this, so no AI app is left pointing at nothing
-  const c = new Connect({ guard: new Guard(() => {}), helper: () => '', changed: () => {} }); for (const a of c.list()) if (a.on) await c.unplug(a.id).catch(() => {}); app.quit();
+  const c = new Connect({ guard: new Guard(() => {}), helper: () => '', changed: () => {} }); await c.look(); for (const a of c.list()) if (a.on) await c.unplug(a.id).catch(() => {}); app.quit();
 });
 else app.whenReady().then(async () => { if (!mac || await settled()) start(); }).catch(note);
 
@@ -178,7 +178,7 @@ function start() {
     stop: () => { guard.stop(); }, carryOn: () => guard.go(), answer: (id, ok) => guard.reply(id, ok), watch: id => actions.show(id),
     set: (k, v) => { if (!(k in settings) && k !== 'downloads') return; if (k === 'close_after') v = Math.min(86400, Math.max(5, Math.round(+v) || 60)); if (k.startsWith('close_')) browser.idleFrom = Date.now(); settings[k] = v; if (k === 'no_asking' && v) guard.asks.filter(q => !q.person).forEach(q => guard.reply(q.id, true)); if (k === 'ai_sees' && v === 'own') for (const t of browser.tabs) if (t.page?.on && !browser.allowed(t)) t.page.detach(); keep(); browser.layout(); if (k === 'save_history') { done(); visit.last = null; } if (k === 'reopen') keepTabs(); if (k === 'desktop' && !v) { desk.forget(); desk.end(); browser.bar(); } if (k === 'light') { light(); for (const t of browser.tabs) t.pictures = false; } if (['ai_scripts', 'site_memory', 'light', 'ai_notes', 'desktop'].includes(k)) tellHelper(); },
     folder: async () => { const r = await dialog.showOpenDialog(browser.win, { properties: ['openDirectory', 'createDirectory'], defaultPath: settings.downloads || app.getPath('downloads') }); if (r.filePaths[0]) { settings.downloads = r.filePaths[0]; keep(); } },
-    apps: () => connect.list(), plug: async id => { try { await connect.plug(id); return {}; } catch (e) { return { bad: e.message }; } }, unplug: id => connect.unplug(id),
+    apps: async () => { await connect.look(); return connect.list(); }, plug: async id => { try { await connect.plug(id); return {}; } catch (e) { return { bad: e.message }; } }, unplug: id => connect.unplug(id),
     other: name => { name = String(name || '').trim().slice(0, 40) || 'My AI'; const id = 'own-' + Math.random().toString(36).slice(2, 8); guard.plug(id, name); return actions.link(id); },
     link: id => { const a = guard.ais.find(x => x.id === id); return a && { id, name: a.name, url: `http://127.0.0.1:${mcp.port}/mcp`, key: a.key, whole: `http://127.0.0.1:${mcp.port}/mcp/${a.key}`, json: JSON.stringify({ mcpServers: { 'plug-browser': connect.entry(id) } }, null, 2) }; },
     forgetSites: async () => { if (await popup({ title: 'Forget every site?', text: 'AIs start from scratch on each site and learn it again as they go. Your bookmarks and history stay.', yes: 'Forget them', no: 'Keep them' })) { memory.forget(); changed(); } },

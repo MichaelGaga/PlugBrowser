@@ -15,7 +15,7 @@ The short version:
 
 The person does this once, in Plug Browser: **Plug in an AI** (right side or Settings).
 
-**An app it knows.** One press adds Plug Browser to the app's own settings: Claude Desktop, Claude Code, the ChatGPT app and Codex, Cursor, VS Code (Copilot), LM Studio, Google Antigravity, Gemini CLI, Windsurf, Hermes Agent and OpenCode. The app has to be opened again afterwards.
+**An app it knows.** One press adds Plug Browser to the app's own settings: Claude Desktop, Claude Code, the ChatGPT app and Codex, Cursor, VS Code (Copilot), LM Studio, Google Antigravity, Gemini CLI, Windsurf, Hermes Agent, OpenCode and OpenClaw. The app has to be opened again afterwards.
 
 **Any other app or script.** Under Any other AI, type a name and press **Make a link**. That gives four things to copy:
 
@@ -61,6 +61,12 @@ OpenCode, in `~/.config/opencode/opencode.json`. In OpenCode 1 the tools are cal
 
 ```json
 { "mcp": { "plug-browser": { "type": "local", "command": ["C:\\Users\\<name>\\AppData\\Local\\Programs\\Plug Browser\\plug-mcp.exe", "--ai", "opencode"], "enabled": true, "timeout": 120000 } } }
+```
+
+OpenClaw, in `~/.openclaw/openclaw.json`. A running OpenClaw takes it up by itself, for the next chat. Plug in also gives it a short skill, `plug-browser`. OpenClaw calls the tools `plug-browser__open_page` and so on, and usually runs them through `tool_describe` and `dispatch_action`. One that runs in WSL on Windows gets the Linux form of the path, `/mnt/c/Users/<name>/AppData/Local/Programs/Plug Browser/plug-mcp.exe`, and has to be running when the person presses Plug in. One from the Microsoft Store can't start programs on the PC: give it a link from Any other AI, as `url` with `"transport": "streamable-http"`. The Linux that OpenClaw's Windows app sets up for itself is closed off from the PC and can't use Plug Browser.
+
+```json
+{ "mcp": { "servers": { "plug-browser": { "command": "C:\\Users\\<name>\\AppData\\Local\\Programs\\Plug Browser\\plug-mcp.exe", "args": ["--ai", "openclaw"], "requestTimeoutMs": 120000 } } } }
 ```
 
 Claude Code: `claude mcp add --scope user plug-browser -- "C:\...\plug-mcp.exe" --ai claude-code`, after the person has pressed Plug in for it.
